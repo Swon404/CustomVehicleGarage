@@ -123,8 +123,12 @@ def from_garage(items: list[Creation], stock: KartParam | None) -> list[Creation
 
 
 def fit_names(items: list[Creation], cache_game: Path, game_id: str, check) -> tuple[list[Creation], list[str]]:
+    archives = disc.localized_message_archives(game_id)
+    if not items:
+        check()
+        return [], []
     capacities: list[int | None] = [None] * len(VEHICLES)
-    for archive in disc.localized_message_archives(game_id):
+    for archive in archives:
         check()
         path = cache_game / archive
         if not path.is_file():

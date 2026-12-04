@@ -159,6 +159,20 @@ class GarageTests(unittest.TestCase):
             self.assertEqual(fit.call_args.args[0][0].name, "Long name")
             self.assertEqual(build.call_args.args[2], fitted)
 
+    def test_cli_builds_excluded_only_garage_without_name_archives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = garages.Garages(root)
+            store.library().save(Creation("Excluded", slot=0, enabled=False))
+            store.set_fit_names(True)
+            Settings(game_id="RMCJ01").save(root)
+            output = root / "out"
+            args = argparse.Namespace(data=str(root), disc=None, dolphintool=None, out=str(output))
+            self.assertEqual(cli.build(args), 0)
+            xml = (output / "riivolution" / "CustomVehicleGarage.xml").read_text(encoding="utf-8")
+            self.assertIn('game="RMCJ"', xml)
+            self.assertNotIn("<file ", xml)
+
     def test_build_uses_fitted_names_without_changing_saved_creations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

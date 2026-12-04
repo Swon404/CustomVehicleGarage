@@ -395,7 +395,7 @@ class GarageApp(tk.Tk):
             button.configure(style="NavSelected.TButton" if nav_key == active_key else "Nav.TButton")
 
     def _navigate(self, key: str) -> None:
-        if key in ("vehicles", "install") and not self._require_stock():
+        if key == "vehicles" and not self._require_stock():
             return
         if key == "vehicles":
             self._new_creation()
@@ -1738,7 +1738,10 @@ class GarageApp(tk.Tk):
             if len(active) > 6:
                 lines.append(f"   ... and {len(active) - 6} more.")
         else:
-            lines = [f"{self.garages.active_name}: no creations are included yet."]
+            lines = [
+                f"{self.garages.active_name}: no creations are included yet.",
+                "Building will replace the installed mod with an empty one.",
+            ]
         if self.garages.fit_names():
             lines.append("Vehicle names may be shortened to fit your game.")
         self.install_summary.config(text="\n".join(lines))

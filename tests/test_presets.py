@@ -213,6 +213,14 @@ class PresetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Re-import"):
                 presets.fit_names(presets.creations(), Path(tmp), "RMCJ01", lambda: None)
 
+    def test_empty_name_preparation_needs_no_archives_and_remains_cancellable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(presets.fit_names([], Path(tmp), "RMCJ01", lambda: None), ([], []))
+            with self.assertRaises(export.BuildCancelled):
+                presets.fit_names([], Path(tmp), "RMCJ01", Mock(side_effect=export.BuildCancelled))
+            with self.assertRaisesRegex(ValueError, "Unsupported"):
+                presets.fit_names([], Path(tmp), "invalid", lambda: None)
+
     def test_preset_name_preparation_can_be_cancelled(self):
         def cancel():
             raise export.BuildCancelled()
@@ -230,6 +238,16 @@ class PresetTests(unittest.TestCase):
         app.library.all.assert_not_called()
         self.assertIn("36", app.install_summary.config.call_args.kwargs["text"])
         self.assertIn("unchanged", app.install_summary.config.call_args.kwargs["text"])
+
+    def test_empty_garage_summary_explains_installed_mod_will_be_replaced(self):
+        app = SimpleNamespace(
+            build_collection=Mock(get=Mock(return_value="garage")),
+            library=Mock(all=Mock(return_value=[Creation("Excluded", enabled=False)])),
+            garages=SimpleNamespace(active_name="My Garage", fit_names=lambda: True),
+            install_summary=Mock(),
+        )
+        GarageApp._refresh_install_summary(app)
+        self.assertIn("replace the installed mod", app.install_summary.config.call_args.kwargs["text"])
 
     def test_build_uses_only_selected_preset_collection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -284,6 +302,43 @@ class PresetTests(unittest.TestCase):
 
 
 class PresetUiTests(unittest.TestCase):
+    def test_install_and_preset_preview_before_import_but_edit_and_build_stay_blocked(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as err:
+            self.skipTest(f"Tk display unavailable: {err}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
+                patch("vehiclegarage.app.messagebox.showinfo") as info:
+            app = GarageApp(Path(tmp))
+            try:
+                self.assertIsNone(app.stock)
+                app._navigate("install")
+                app.update()
+                self.assertTrue(app.pages["install"].winfo_ismapped())
+                app._show_presets()
+                app.update()
+                window = next(w for w in app.winfo_children() if isinstance(w, tk.Toplevel))
+                listing = next(w for w in window.winfo_children()[0].winfo_children()
+                               if w.winfo_class() == "TFrame" and
+                               any(child.winfo_class() == "Listbox" for child in w.winfo_children()))
+                listing = next(w for w in listing.winfo_children() if w.winfo_class() == "Listbox")
+                self.assertEqual(listing.size(), 36)
+                listing.selection_set(0)
+                listing.event_generate("<<ListboxSelect>>")
+                app.update()
+                buttons = next(w for w in window.winfo_children()[0].winfo_children()
+                               if w.winfo_class() == "TFrame" and
+                               any(child.winfo_class() == "TButton" for child in w.winfo_children()))
+                next(w for w in buttons.winfo_children() if w.winfo_class() == "TButton").invoke()
+                self.assertEqual(info.call_count, 1)
+                window.destroy()
+                app._build_mod()
+                self.assertEqual(info.call_count, 2)
+            finally:
+                destroy_tk_app(app)
+
     def test_development_exports_active_garage_and_release_hides_tool(self):
         try:
             probe = tk.Tk()

@@ -10,6 +10,8 @@ Design your own Mario Kart Wii vehicles on the PC and install them as a Riivolut
 4. Open **Build & Install** and select either your garage or **OnnY's Custom Vehicles**. OnnY's collection replaces all 36 slots; use **View Examples** to explore it.
 5. Choose **Build & Play in Dolphin**, or select a destination and choose **Build & Install Mod**. For a Wii, select the SD card as a destination and use Riivolution.
 
+You can preview OnnY's collection and installation destinations before importing game data; editing and building still require the import.
+
 ## Building and playing
 
 To edit an OnnY preset without changing the built-in collection, choose **View Examples** and **Edit Garage Copy**. The app can install to Dolphin's `Load\Riivolution` and SD card sync folders, or to another folder such as a Wii SD card. **Build & Play in Dolphin** always installs to Dolphin's Riivolution folder as well as your selected destinations. On Windows, close any running Dolphin instances when prompted; Exit cancels Build & Play. `Dolphin.exe` must be beside the configured `DolphinTool.exe`.
@@ -29,6 +31,8 @@ When tuning a vehicle, hover over a value for its description and stock range. D
 ## Organising and sharing garages
 
 The garage picker switches between independent collections. Switching does not change the installed mod: build and install again when ready. Each garage can hold multiple creations for a slot, but only one can be included in the mod at a time. Use **File Vehicle** to copy or move the selected creation to another garage; if that garage already has an included creation for the slot, the filed copy is excluded until you change it. **Manage Garages > Copy Onny's** makes an independent, editable copy of the full OnnY collection.
+
+Building an empty garage replaces the installed mod with an empty one.
 
 **Export Garage** saves a JSON file with vehicle names, stats, slot assignments, inclusion settings, name-fitting preference, and texture references/credits. **File Vehicle > Export vehicle** exports one creation. **Import** opens either file; a garage is imported as a new garage and a vehicle is added to the current garage. OnnY development JSON exports can also be imported as new garages. Name shortening is enabled for these OnnY imports and copies because their names may not fit every game's language files.
 
