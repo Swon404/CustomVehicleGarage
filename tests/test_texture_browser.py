@@ -1,4 +1,5 @@
 import unittest
+import tkinter as tk
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -79,6 +80,52 @@ class TextureBrowserTests(unittest.TestCase):
         jobs[5][1]({"Standard Kart S": ["New"]}, None)
         self.assertEqual(browser.titles, ["New"])
         self.assertEqual(browser.index_matches, {"New"})
+
+
+class TextureBrowserWindowTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        self.addCleanup(self.root.destroy)
+        self.root.root_dir = Path("unused")
+        self.root._run_in_background = Mock()
+        self.root.update()
+        self.browser = TextureBrowser(self.root, 0, Mock())
+        self.root.update()
+
+    def test_hiding_and_restoring_popup_releases_and_restores_modality(self):
+        self.assertIs(self.root.grab_current(), self.browser)
+        self.browser.withdraw()
+        self.root.update()
+        self.assertIsNone(self.root.grab_current())
+        self.browser.deiconify()
+        self.root.update()
+        self.assertIs(self.root.grab_current(), self.browser)
+        self.browser.destroy()
+        self.root.update()
+        self.assertIsNone(self.root.grab_current())
+
+    def test_restore_does_not_take_another_dialogs_grab(self):
+        self.browser.withdraw()
+        self.root.update()
+        other = tk.Toplevel(self.root)
+        self.root.update()
+        other.grab_set()
+        self.browser.deiconify()
+        self.root.update()
+        self.assertIs(self.root.grab_current(), other)
+
+    def test_minimizing_owner_does_not_leave_hidden_popup_blocking_it(self):
+        self.root.iconify()
+        self.root.update()
+        self.assertFalse(self.browser.winfo_viewable())
+        self.assertIsNone(self.root.grab_current())
+        self.root.deiconify()
+        self.root.update()
+        self.assertTrue(self.browser.winfo_viewable())
+        self.assertIs(self.root.grab_current(), self.browser)
 
 
 if __name__ == "__main__":

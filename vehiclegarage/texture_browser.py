@@ -29,7 +29,11 @@ class TextureBrowser(tk.Toplevel):
         self.image = None
         self.title("Browse Vehicle Textures")
         self.transient(app)
-        self.grab_set()
+        # A hidden modal window must not keep blocking its owner (for example
+        # after Windows Show Desktop). Transient windows map again with their
+        # owner, at which point it is safe to restore the modal grab.
+        self.bind("<Unmap>", self._hidden, add="+")
+        self.bind("<Map>", self._shown, add="+")
         self.geometry("900x600")
         self.minsize(760, 500)
         self.configure(background="#07152d")
@@ -100,6 +104,20 @@ class TextureBrowser(tk.Toplevel):
         self.status.pack(side="left", padx=8)
         self._set_detail_buttons(False)
         self._load(False)
+
+    def _hidden(self, event) -> None:
+        if event.widget is self and self.grab_current() is self:
+            self.grab_release()
+
+    def _shown(self, event) -> None:
+        if event.widget is self:
+            self.after_idle(self._restore_grab)
+
+    def _restore_grab(self) -> None:
+        # A file chooser or message box may own the grab by the time this idle
+        # callback runs. Do not take it away, or grab a window closed meanwhile.
+        if self.winfo_exists() and self.winfo_viewable() and self.grab_current() is None:
+            self.grab_set()
 
     def _alive(self) -> bool:
         return bool(self.winfo_exists())
