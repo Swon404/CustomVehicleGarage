@@ -103,6 +103,7 @@ class TextureBrowserWindowTests(unittest.TestCase):
             self.skipTest(f"Tk display unavailable: {error}")
         self.addCleanup(self.root.destroy)
         self.root.root_dir = Path("unused")
+        self.root.window_positions = Mock()
         self.root._run_in_background = Mock()
         self.root.update()
         self.browser = TextureBrowser(self.root, 0, Mock())

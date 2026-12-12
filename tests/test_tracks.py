@@ -297,7 +297,8 @@ class TrackTests(unittest.TestCase):
         probe.destroy()
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
-                patch("vehiclegarage.app.simpledialog.askstring", side_effect=[" New name ", ""]):
+                patch("vehiclegarage.app.StringDialog",
+                      side_effect=[SimpleNamespace(result=" New name "), SimpleNamespace(result="")]):
             root = Path(temp)
             source = root / "course.szs"
             source.write_bytes(course())

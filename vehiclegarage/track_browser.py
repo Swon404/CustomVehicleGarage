@@ -13,6 +13,7 @@ class TrackBrowser(tk.Toplevel):
     heading = "TRACK LIBRARY"
     item_label = "track"
     cache_folder = "track-cache"
+    window_key = "track_browser"
     tag_values = ("All", "Custom", "Retro", "Edit", "Texture")
 
     def __init__(self, app, library, changed):
@@ -81,6 +82,7 @@ class TrackBrowser(tk.Toplevel):
         ttk.Button(footer, text="CLOSE", style="Secondary.TButton", command=self.destroy).pack(side="right")
         self.status = ttk.Label(footer, text="Loading...", style="Muted.TLabel")
         self.status.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.app.window_positions.remember(self, self.window_key)
         self._load(False)
 
     def destroy(self):

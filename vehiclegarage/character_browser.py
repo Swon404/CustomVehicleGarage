@@ -47,6 +47,7 @@ def choose_pack_variant(parent, folders: tuple[str, ...]) -> str | None:
     ttk.Button(buttons, text="CANCEL", style="Secondary.TButton", command=window.destroy).pack(side="right")
     listing.bind("<Double-Button-1>", lambda _event: select())
     window.bind("<Escape>", lambda _event: window.destroy())
+    parent._root().window_positions.remember(window, "character_variant")
     window.grab_set()
     parent.wait_window(window)
     return chosen[0] if chosen else None
@@ -77,6 +78,7 @@ class CharacterBrowser(TrackBrowser):
     heading = "CHARACTER LIBRARY"
     item_label = "character"
     cache_folder = "character-cache"
+    window_key = "character_browser"
     tag_values = ("All", "Custom", "Edit", "Import", "Model Swap", "Retro", "Texture")
 
     def __init__(self, app, library: characters.Library, changed, slot: int):

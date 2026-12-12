@@ -244,13 +244,13 @@ class GarageUiTests(unittest.TestCase):
                     app._export_garage()
                 self.assertEqual(garages.import_file(path)[1], "Other")
                 with patch.object(app, "_choose_path", return_value=str(path)), \
-                        patch("vehiclegarage.app.simpledialog.askstring", return_value="Imported"), \
+                        patch("vehiclegarage.app.StringDialog", return_value=SimpleNamespace(result="Imported")), \
                         patch("vehiclegarage.app.messagebox.showinfo"):
                     app._import_garage_file()
                 self.assertEqual(app.garages.active_name, "Imported")
                 self.assertEqual([c.name for c in app.library.all()], ["Occupied", "First"])
                 with patch.object(app, "_choose_path", return_value=str(presets.DEFAULT_FILE)), \
-                        patch("vehiclegarage.app.simpledialog.askstring", return_value="OnnY"), \
+                        patch("vehiclegarage.app.StringDialog", return_value=SimpleNamespace(result="OnnY")), \
                         patch("vehiclegarage.app.messagebox.showinfo"):
                     app._import_garage_file()
                 self.assertEqual(app.garages.active_name, "OnnY")

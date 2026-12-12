@@ -104,6 +104,7 @@ class TextureBrowser(tk.Toplevel):
         self.status = ttk.Label(bottom, text="Loading catalogue...", style="Muted.TLabel")
         self.status.pack(side="left", padx=8)
         self._set_detail_buttons(False)
+        self.app.window_positions.remember(self, "texture_browser")
         self._load(False)
 
     def _hidden(self, event) -> None:

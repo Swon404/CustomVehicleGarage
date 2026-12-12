@@ -9,7 +9,7 @@ import tkinter as tk
 import urllib.parse
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from vehiclegarage import bmg, characters, disc, dolphin, export, garages, presets, tracks, updater
 from vehiclegarage.character_browser import CharacterBrowser, import_character_pack
@@ -24,6 +24,7 @@ from vehiclegarage.track_browser import TrackBrowser
 from vehiclegarage.textures import TexturePack
 from vehiclegarage.vehicles import VEHICLES, WEIGHT_CLASSES
 from vehiclegarage.version import OFFICIAL_RELEASE, VERSION
+from vehiclegarage.window_geometry import StringDialog, WindowGeometry
 
 COLORS = {
     "background": "#07152d",
@@ -89,6 +90,7 @@ class GarageApp(tk.Tk):
         self.header_art = tk.PhotoImage(master=self, file=str(assets / "racing-banner.png"))
         self.root_dir = root_dir or data_dir()
         self.settings = Settings.load(self.root_dir)
+        self.window_positions = WindowGeometry(self.settings, self.root_dir)
         self.garages = garages.Garages(self.root_dir)
         self.library = self.garages.library()
         self.track_library = tracks.Library(self.root_dir)
@@ -114,6 +116,7 @@ class GarageApp(tk.Tk):
         self._load_stock()
         self._refresh_garage()
         self._refresh_setup()
+        self.window_positions.remember(self, "main")
         if self.stock is None:
             self.show_page("setup")
         else:
@@ -624,8 +627,8 @@ class GarageApp(tk.Tk):
             items, item = self._selected_saved_track()
             if item is None:
                 return
-            value = simpledialog.askstring("Track tags", "Enter search tags separated by commas:",
-                                           initialvalue=item.tags, parent=self)
+            value = StringDialog(self, self.window_positions, "track_tags", "Track tags",
+                                 "Enter search tags separated by commas:", item.tags).result
             if value is not None:
                 item.tags = value
                 self.track_library.put(item)
@@ -638,12 +641,12 @@ class GarageApp(tk.Tk):
             _, item = self._selected_saved_track()
             if item is None:
                 return
-            value = simpledialog.askstring(
-                "In-game track name",
+            value = StringDialog(
+                self, self.window_positions, "track_name", "In-game track name",
                 "Name to show in the game when this track is active.\n"
                 "Leave blank to keep the stock name. Long names may not fit and will stop the build.",
-                initialvalue=item.game_name, parent=self,
-            )
+                item.game_name,
+            ).result
             if value is not None:
                 item.game_name = value.strip()
                 self.track_library.put(item)
@@ -1074,7 +1077,8 @@ class GarageApp(tk.Tk):
             return entries[selection[0]][0] if selection else None
 
         def ask_name(title: str, initial: str = "") -> str | None:
-            return simpledialog.askstring(title, "Garage name:", initialvalue=initial, parent=window)
+            return StringDialog(window, self.window_positions, "garage_name:" + title,
+                                title, "Garage name:", initial).result
 
         def run(action) -> None:
             try:
@@ -1163,6 +1167,7 @@ class GarageApp(tk.Tk):
             ttk.Button(actions, text=text, style="Secondary.TButton", command=command).pack(side="left", padx=(0, 4))
         listing.bind("<Double-1>", lambda _event: use())
         refresh()
+        self.window_positions.remember(window, "manage_garages")
 
     def _file_selected(self, move: bool) -> None:
         creation = self._selected_creation()
@@ -1199,6 +1204,7 @@ class GarageApp(tk.Tk):
                                     "The filed vehicle was excluded from its mod.", parent=self)
 
         ttk.Button(frame, text="MOVE" if move else "COPY", style="Primary.TButton", command=apply).pack(anchor="e")
+        self.window_positions.remember(window, "move_vehicle" if move else "copy_vehicle")
 
     def _save_garage_file(self, name: str, items: list[Creation], *, vehicle: bool = False) -> None:
         try:
@@ -1245,7 +1251,8 @@ class GarageApp(tk.Tk):
             messagebox.showerror("Import failed", str(err), parent=self)
             return
         if kind in ("garage", "presets"):
-            name = simpledialog.askstring("Import garage", "Name for the new garage:", initialvalue=name, parent=self)
+            name = StringDialog(self, self.window_positions, "import_garage_name",
+                                "Import garage", "Name for the new garage:", name).result
             if name is None:
                 return
             try:
@@ -2183,6 +2190,7 @@ class GarageApp(tk.Tk):
             edit_copy.state(["!disabled"] if listing.curselection() else ["disabled"])
 
         listing.bind("<<ListboxSelect>>", selected)
+        self.window_positions.remember(window, "presets")
 
     def _export_presets(self) -> None:
         if OFFICIAL_RELEASE:
@@ -2267,6 +2275,7 @@ class GarageApp(tk.Tk):
         ttk.Button(buttons, text="CONTINUE", style="Primary.TButton", command=lambda: finish(True)).pack(side="left")
         ttk.Button(buttons, text="EXIT", style="Secondary.TButton", command=lambda: finish(False)).pack(side="right")
         window.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+        self.window_positions.remember(window, "close_dolphin")
         window.grab_set()
         self.wait_window(window)
         return result
@@ -2520,6 +2529,7 @@ class GarageApp(tk.Tk):
                     var.set(lists[kind].get(selected[0]))
             close()
         use.config(command=apply_selection)
+        self.window_positions.remember(window, "search_drive")
 
         last_report = 0.0
         def found(kind, path):
