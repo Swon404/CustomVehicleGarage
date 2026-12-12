@@ -2,14 +2,17 @@ import tempfile
 import tkinter as tk
 import unittest
 import zipfile
+from dataclasses import asdict
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 from tests.test_archives import build_u8
 from tests import destroy_tk_app
-from vehiclegarage import export, tracks, yaz0
+from vehiclegarage import cli, export, tracks, yaz0
 from vehiclegarage.app import GarageApp
+from vehiclegarage.settings import Settings
 from vehiclegarage.track_browser import TrackBrowser
 
 
@@ -20,6 +23,49 @@ def course(marker=b"main"):
 
 
 class TrackTests(unittest.TestCase):
+    def test_cli_build_includes_only_active_names_when_tracks_enabled(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "course.szs"
+            source.write_bytes(course())
+            library = tracks.Library(root)
+            active = library.import_file(source, "Active")
+            inactive = library.import_file(source, "Inactive")
+            active.slot, active.enabled, active.game_name = 0, True, "New name"
+            inactive.slot, inactive.game_name = 1, "Not active"
+            library.save([active, inactive])
+            settings = Settings(game_id="RMCE01", include_tracks=True)
+            args = SimpleNamespace(data=str(root), disc=None, dolphintool=None, out=str(root / "out"))
+            with patch("vehiclegarage.cli.export.build_mod", return_value=root / "out") as build:
+                settings.save(root)
+                self.assertEqual(cli.build(args), 0)
+                self.assertEqual(build.call_args.kwargs["track_names"], {0: "New name"})
+                self.assertEqual(len(build.call_args.kwargs["track_files"]), 2)
+                settings.include_tracks = False
+                settings.save(root)
+                self.assertEqual(cli.build(args), 0)
+                self.assertEqual(build.call_args.kwargs["track_names"], {})
+                self.assertIsNone(build.call_args.kwargs["track_files"])
+
+    def test_game_names_are_optional_validated_and_only_active_names_are_exported(self):
+        original = tracks.Track(id="a" * 32, name="Track", digest="b" * 64)
+        old_record = asdict(original)
+        del old_record["game_name"]
+        self.assertEqual(tracks.Track.from_json(old_record).game_name, "")
+        original.slot, original.enabled, original.game_name = 0, True, "New name"
+        disabled = tracks.Track(id="c" * 32, name="Off", digest="b" * 64,
+                                slot=1, game_name="Unused")
+        unnamed = tracks.Track(id="d" * 32, name="Stock name", digest="b" * 64,
+                               slot=2, enabled=True)
+        self.assertEqual(tracks.active_game_names([original, disabled, unnamed]), {0: "New name"})
+        with tempfile.TemporaryDirectory() as temp:
+            library = tracks.Library(Path(temp))
+            library.save([original, disabled, unnamed])
+            self.assertEqual(library.all()[0].game_name, "New name")
+            original.game_name = "Bad\nname"
+            with self.assertRaisesRegex(ValueError, "printable"):
+                library.save([original])
+
     def test_import_assign_and_install_replaces_both_course_variants(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -192,6 +238,32 @@ class TrackTests(unittest.TestCase):
                     self.assertGreaterEqual(button.winfo_height(), button.winfo_reqheight())
                     self.assertLessEqual(button.winfo_rooty() + button.winfo_height(),
                                          app.winfo_rooty() + app.winfo_height())
+                    self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
+                                         app.winfo_rootx() + app.winfo_width())
+            finally:
+                destroy_tk_app(app)
+
+    def test_edit_game_name_saves_and_can_clear_the_name(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
+                patch("vehiclegarage.app.simpledialog.askstring", side_effect=[" New name ", ""]):
+            root = Path(temp)
+            source = root / "course.szs"
+            source.write_bytes(course())
+            app = GarageApp(root)
+            try:
+                item = app.track_library.import_file(source)
+                app._refresh_tracks()
+                app.saved_tracks.selection_set(item.id)
+                app._edit_track_name()
+                self.assertEqual(app.track_library.all()[0].game_name, "New name")
+                app._edit_track_name()
+                self.assertEqual(app.track_library.all()[0].game_name, "")
             finally:
                 destroy_tk_app(app)
 
@@ -207,7 +279,7 @@ class TrackTests(unittest.TestCase):
                 patch("vehiclegarage.tracks.page_details", return_value={
                     "title": "3DS Course", "author": "Creator", "url": "https://mkwiiki.org/wiki/Course",
                     "downloads": [], "preview": "",
-                }):
+                }), patch("vehiclegarage.track_browser.messagebox.showinfo") as confirmation:
             root = Path(temp)
             source = root / "course.szs"
             source.write_bytes(course())
@@ -219,9 +291,15 @@ class TrackTests(unittest.TestCase):
                 self.assertEqual(browser.visible, ["3DS Course"])
                 browser.listbox.selection_set(0)
                 browser._selected()
-                item = browser._import_path(source, browser.details, browser._import_tags(browser.details))
+                app._choose_path = Mock(return_value=str(source))
+                browser._import()
+                item = app.track_library.all()[0]
                 self.assertEqual(item.author, "Creator")
                 self.assertTrue(tracks.matches_search(item.tags, "Mario Kart 7"))
+                confirmation.assert_called_once()
+                self.assertIn("3DS Course", confirmation.call_args.args[1])
+                self.assertIn("My Tracks", confirmation.call_args.args[1])
+                self.assertEqual(confirmation.call_args.kwargs["parent"], browser)
                 browser.geometry("760x500")
                 browser.update()
                 panel = browser.info.master
@@ -242,15 +320,39 @@ class TrackTests(unittest.TestCase):
         from types import SimpleNamespace
 
         browser = SimpleNamespace(details={"url": "https://mkwiiki.org/wiki/Track",
-                                           "downloads": ["https://example.com/track.zip"]})
+                                           "downloads": ["https://example.com/track.zip"]}, status=Mock())
         with patch("vehiclegarage.track_browser.webbrowser.open", return_value=True) as open_page, \
                 patch("vehiclegarage.track_browser.messagebox.showinfo") as info:
             TrackBrowser._open_download(browser)
             open_page.assert_called_with("https://example.com/track.zip")
+            self.assertIn("import", browser.status.config.call_args.kwargs["text"].lower())
             browser.details["downloads"] = []
             TrackBrowser._open_download(browser)
             info.assert_called_once()
             open_page.assert_called_with("https://mkwiiki.org/wiki/Track")
+
+    def test_browser_import_error_does_not_confirm_success(self):
+        browser = SimpleNamespace(winfo_exists=lambda: True, status=Mock(), changed=Mock())
+        with patch("vehiclegarage.track_browser.messagebox.showerror") as error, \
+                patch("vehiclegarage.track_browser.messagebox.showinfo") as confirmation:
+            TrackBrowser._done(browser, None, ValueError("Invalid track"))
+        error.assert_called_once()
+        confirmation.assert_not_called()
+        browser.changed.assert_not_called()
+
+    def test_browser_shows_import_progress_only_after_file_is_chosen(self):
+        app = SimpleNamespace(_choose_path=Mock(return_value="course.szs"), _run_in_background=Mock())
+        browser = SimpleNamespace(app=app, details=None, status=Mock(), _import_tags=Mock(return_value=""),
+                                  _import_path=Mock(), _done=Mock())
+        TrackBrowser._import(browser)
+        browser.status.config.assert_called_once_with(text="Importing track...")
+        app._run_in_background.assert_called_once()
+        app._choose_path.return_value = ""
+        browser.status.reset_mock()
+        app._run_in_background.reset_mock()
+        TrackBrowser._import(browser)
+        browser.status.config.assert_not_called()
+        app._run_in_background.assert_not_called()
 
 
 if __name__ == "__main__":

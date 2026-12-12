@@ -90,6 +90,21 @@ def build_vehicle_name_bmg(base: bytes, creations: list[Creation]) -> bytes:
     return bmg.replace_messages(base, replacements) if replacements else base
 
 
+def build_track_name_bmg(base: bytes, names: dict[int, str]) -> bytes:
+    for slot, name in names.items():
+        ids = bmg.track_name_message_ids(slot)
+        try:
+            current_names = {bmg.read_message(base, message_id) for message_id in ids}
+            if len(current_names) != 1 or not next(iter(current_names)):
+                raise ValueError("stock track-name messages do not agree")
+            base = bmg.replace_messages(base, {message_id: name for message_id in ids}, label="track")
+        except KeyError as err:
+            raise ValueError(f"{tracks.COURSES[slot][1]}: missing track-name message {err.args[0]}") from err
+        except ValueError as err:
+            raise ValueError(f"{tracks.COURSES[slot][1]}: {err}") from err
+    return base
+
+
 def read_stock_kartparam(cache_game: Path) -> KartParam:
     """The unmodified vehicle table from the imported game's Common.szs."""
     data = yaz0.decompress((cache_game / "Race/Common.szs").read_bytes())
@@ -108,13 +123,15 @@ def patch_archive(szs: bytes, inner_path: str, creations: list[Creation], progre
     return szs if data == original else yaz0.compress(data, progress)
 
 
-def patch_vehicle_names_archive(szs: bytes, creations: list[Creation], progress=None) -> bytes:
-    """Patch vehicle labels in a language-specific menu archive."""
+def patch_vehicle_names_archive(szs: bytes, creations: list[Creation], progress=None,
+                                track_names: dict[int, str] | None = None) -> bytes:
+    """Patch vehicle and track labels in a language-specific menu archive."""
     data = yaz0.decompress(szs)
     if VEHICLE_NAME_BMG_PATH not in u8.find_files(data):
         raise ValueError(f"archive is missing {VEHICLE_NAME_BMG_PATH}")
     base = u8.read_file(data, VEHICLE_NAME_BMG_PATH)
     patched = build_vehicle_name_bmg(base, creations)
+    patched = build_track_name_bmg(patched, track_names or {})
     data = u8.replace_file(data, VEHICLE_NAME_BMG_PATH, patched)
     return szs if patched == base else yaz0.compress(data, progress)
 
@@ -142,7 +159,8 @@ def riivolution_xml(game_id: str, archives: list[str], title: str = "Custom Vehi
 
 def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out_root: Path,
                   progress: Progress | None, texture_dir: Path | None, cancel: BuildCancellation,
-                  track_files: list[tuple[str, bytes]] | None = None) -> None:
+                  track_files: list[tuple[str, bytes]] | None = None,
+                  track_names: dict[int, str] | None = None) -> None:
     active = [c for c in creations if c.enabled]
     conflicts = slot_conflicts(active)
     if conflicts:
@@ -159,13 +177,14 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
                 + ", ".join(missing_params)
             )
     renamed = [c for c in active if c.name != VEHICLES[c.slot].name]
-    name_archives = localized_message_archives(game_id) if renamed else []
-    if renamed and not name_archives:
-        raise ValueError(f"vehicle name replacement is not supported for game ID {game_id}")
+    track_names = track_names or {}
+    name_archives = localized_message_archives(game_id) if renamed or track_names else []
+    if (renamed or track_names) and not name_archives:
+        raise ValueError(f"name replacement is not supported for game ID {game_id}")
     missing = [archive for archive in name_archives if not (cache_game / archive).is_file()]
     if missing:
         raise ValueError(
-            "Re-import the game disc to load the localized vehicle-name archives: "
+            "Re-import the game disc to load the localized name archives: "
             + ", ".join(missing)
         )
 
@@ -194,7 +213,7 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         is_param = archive in param_archives
         relevant = (
             [(c.slot, c.stats) for c in active if c.stats]
-            if is_param else [(c.slot, c.name) for c in renamed]
+            if is_param else ([(c.slot, c.name) for c in renamed], sorted(track_names.items()))
         )
         key_data = json.dumps([1, archive, relevant], sort_keys=True, separators=(",", ":")).encode()
         key = hashlib.sha256(key_data + source).digest()
@@ -210,7 +229,10 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         if archive in param_archives:
             patched = patch_archive(source, param_archives[archive], active, report)
         else:
-            patched = patch_vehicle_names_archive(source, renamed, report)
+            try:
+                patched = patch_vehicle_names_archive(source, renamed, report, track_names)
+            except ValueError as err:
+                raise ValueError(f"{archive}: {err}") from err
         cancel.check()
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=cache_path.parent, delete=False) as temp:
@@ -257,16 +279,18 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
 def build_mod(cache_game: Path, game_id: str, creations: list[Creation], out_root: Path,
               progress: Progress | None = None, texture_dir: Path | None = None,
               cancel: BuildCancellation | None = None,
-              track_files: list[tuple[str, bytes]] | None = None) -> Path:
+              track_files: list[tuple[str, bytes]] | None = None,
+              track_names: dict[int, str] | None = None) -> Path:
     """Build and safely install into one output root."""
-    install_mod(cache_game, game_id, creations, [out_root], progress, texture_dir, cancel, track_files)
+    install_mod(cache_game, game_id, creations, [out_root], progress, texture_dir, cancel, track_files, track_names)
     return out_root
 
 
 def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targets: list[Path],
                 progress: Progress | None = None, texture_dir: Path | None = None,
                 cancel: BuildCancellation | None = None,
-                track_files: list[tuple[str, bytes]] | None = None) -> list[Path]:
+                track_files: list[tuple[str, bytes]] | None = None,
+                track_names: dict[int, str] | None = None) -> list[Path]:
     """Prepare every target before replacing any existing installation."""
     cancel = cancel or BuildCancellation()
     if not targets:
@@ -293,7 +317,7 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
             cancel.check()
             target.mkdir(parents=True, exist_ok=True)
             stages.append(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".cvg-", dir=target))))
-        _build_staged(cache_game, game_id, creations, stages[0], progress, texture_dir, cancel, track_files)
+        _build_staged(cache_game, game_id, creations, stages[0], progress, texture_dir, cancel, track_files, track_names)
         for stage in stages[1:]:
             cancel.check()
             if progress:

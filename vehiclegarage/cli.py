@@ -26,9 +26,12 @@ def build(args: argparse.Namespace) -> int:
         creations, shortened = presets.fit_names(active, cache_dir(root) / settings.game_id, settings.game_id, lambda: None)
         if shortened:
             print("Shortened vehicle names: " + ", ".join(shortened))
-    track_files = tracks.Library(root).outputs() if settings.include_tracks else None
+    track_library = tracks.Library(root)
+    saved_tracks = track_library.all() if settings.include_tracks else []
+    track_files = track_library.outputs(saved_tracks) if settings.include_tracks else None
     out = export.build_mod(cache_dir(root) / settings.game_id, settings.game_id, creations, Path(args.out),
-                           texture_dir=texture_dir(root), track_files=track_files)
+                           texture_dir=texture_dir(root), track_files=track_files,
+                           track_names=tracks.active_game_names(saved_tracks))
     print(f"wrote mod to {out}")
     return 0
 

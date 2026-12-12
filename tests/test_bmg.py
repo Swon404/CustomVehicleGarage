@@ -6,6 +6,7 @@ from vehiclegarage.bmg import (
     replace_messages,
     valid_vehicle_name,
     vehicle_name_message_ids,
+    track_name_message_ids,
 )
 
 
@@ -38,6 +39,13 @@ def build_bmg(messages: list[tuple[int, str]]) -> bytes:
 
 
 class BmgTests(unittest.TestCase):
+    def test_track_ids_follow_internal_course_order(self):
+        self.assertEqual(track_name_message_ids(0), (0x245C, 0x2498))
+        self.assertEqual(track_name_message_ids(4), (0x2454, 0x2490))
+        self.assertEqual(track_name_message_ids(31), (0x2470, 0x24AC))
+        with self.assertRaises(ValueError):
+            track_name_message_ids(32)
+
     def test_name_accepts_longer_text_and_rejects_invalid_characters(self):
         self.assertTrue(valid_vehicle_name("Standard Kart S"))
         self.assertTrue(valid_vehicle_name("🚗" * 6))

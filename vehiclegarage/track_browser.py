@@ -201,6 +201,8 @@ class TrackBrowser(tk.Toplevel):
                                 "The wiki page will open so you can look for one.", parent=self)
         if not webbrowser.open(downloads[0] if downloads else self.details["url"]):
             messagebox.showerror("Browser", "Could not open the download link", parent=self)
+        else:
+            self.status.config(text="Page opened. Download the file there, then import it here.")
 
     def _import_tags(self, details):
         tags = list(self.items.get(details["title"], [])) if details else []
@@ -223,6 +225,12 @@ class TrackBrowser(tk.Toplevel):
             return
         self.changed()
         self.status.config(text=f"Saved {result.name}. Assign and activate it in My Tracks.")
+        messagebox.showinfo(
+            "Track saved",
+            f"{result.name} has been added to your saved tracks.\n\n"
+            "Close the track library, then choose a stock slot and activate the track in My Tracks.",
+            parent=self,
+        )
 
     def _import(self):
         path = self.app._choose_path("track_import", is_file=True, parent=self, title="Choose a track",
@@ -230,4 +238,5 @@ class TrackBrowser(tk.Toplevel):
         if path:
             details = self.details
             tags = self._import_tags(details)
+            self.status.config(text="Importing track...")
             self.app._run_in_background(lambda: self._import_path(Path(path), details, tags), self._done)

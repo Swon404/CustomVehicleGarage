@@ -5,6 +5,21 @@ from collections.abc import Mapping
 
 VEHICLE_COUNT = 36
 HEADER_SIZE = 0x20
+COURSE_IDS_BY_CUP_ORDER = (
+    0x08, 0x01, 0x02, 0x04, 0x00, 0x05, 0x06, 0x07,
+    0x09, 0x0F, 0x0B, 0x03, 0x0E, 0x0A, 0x0C, 0x0D,
+    0x10, 0x14, 0x19, 0x1A, 0x1B, 0x1F, 0x17, 0x12,
+    0x15, 0x1E, 0x1D, 0x11, 0x18, 0x16, 0x13, 0x1C,
+)
+
+
+def track_name_message_ids(slot: int) -> tuple[int, int]:
+    if type(slot) is not int or not 0 <= slot < len(COURSE_IDS_BY_CUP_ORDER):
+        raise ValueError("Invalid track slot")
+    course_id = COURSE_IDS_BY_CUP_ORDER[slot]
+    return 0x2454 + course_id, 0x2490 + course_id
+
+
 def valid_vehicle_name(name: str) -> bool:
     if not name or any(ord(char) < 0x20 for char in name):
         return False
@@ -114,7 +129,7 @@ def vehicle_name_capacities(data: bytes) -> list[int]:
     return capacities
 
 
-def replace_messages(data: bytes, replacements: Mapping[int, str]) -> bytes:
+def replace_messages(data: bytes, replacements: Mapping[int, str], label: str = "vehicle") -> bytes:
     """Replace message text by ID without changing BMG file size."""
     offsets_by_id, pool_offsets, pool_start, pool_size = _layout(data)
     limits = {
@@ -124,25 +139,25 @@ def replace_messages(data: bytes, replacements: Mapping[int, str]) -> bytes:
     writes: dict[int, bytes] = {}
     for message_id, replacement in replacements.items():
         if message_id not in offsets_by_id:
-            raise ValueError(f"BMG does not contain vehicle-name message {message_id}")
+            raise ValueError(f"BMG does not contain {label}-name message {message_id}")
         if not replacement or any(ord(char) < 0x20 for char in replacement):
-            raise ValueError("vehicle names must contain printable characters")
+            raise ValueError(f"{label} names must contain printable characters")
         try:
             encoded = replacement.encode("utf-16-be")
         except UnicodeEncodeError as err:
-            raise ValueError("vehicle name cannot be encoded as UTF-16") from err
+            raise ValueError(f"{label} name cannot be encoded as UTF-16") from err
 
         offset = offsets_by_id[message_id]
         start = pool_start + offset
         original = read_message(data, message_id).encode("utf-16-be")
         expected_end = start + len(original)
         if data[expected_end : expected_end + 2] != b"\0\0":
-            raise ValueError(f"BMG message {message_id} is not a plain vehicle name")
+            raise ValueError(f"BMG message {message_id} is not a plain {label} name")
         available = limits[offset] - offset
         if len(encoded) + 2 > available:
             max_chars = max(0, available // 2 - 1)
             raise ValueError(
-                f"vehicle name is too long for this slot; this menu entry allows up to {max_chars} UTF-16 code units"
+                f"{label} name is too long for this slot; this menu entry allows up to {max_chars} UTF-16 code units"
             )
         content = encoded + b"\0\0"
         previous = writes.get(offset)

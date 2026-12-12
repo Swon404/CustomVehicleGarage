@@ -14,7 +14,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from vehiclegarage import textures, u8, yaz0
+from vehiclegarage import bmg, textures, u8, yaz0
 
 COURSES = (
     ("Mushroom Cup", "Luigi Circuit", "beginner_course"),
@@ -162,17 +162,20 @@ class Track:
     tags: str = ""
     slot: int | None = None
     enabled: bool = False
+    game_name: str = ""
 
     @classmethod
     def from_json(cls, data: dict) -> "Track":
         track = cls(**data)
         if not isinstance(track.id, str) or not re.fullmatch(r"[0-9a-f]{32}", track.id):
             raise ValueError("Invalid track ID")
-        for value in (track.name, track.author, track.source, track.tags):
+        for value in (track.name, track.author, track.source, track.tags, track.game_name):
             if not isinstance(value, str):
                 raise ValueError("Invalid track description")
         if not track.name.strip():
             raise ValueError("Track name cannot be empty")
+        if track.game_name and not bmg.valid_vehicle_name(track.game_name):
+            raise ValueError("In-game track names must contain printable UTF-16 text")
         for digest in (track.digest, track.multiplayer_digest):
             if not isinstance(digest, str) or (digest and not re.fullmatch(r"[0-9a-f]{64}", digest)):
                 raise ValueError("Invalid track checksum")
@@ -326,9 +329,9 @@ class Library:
             self.save(items)
         return item
 
-    def outputs(self) -> list[tuple[str, bytes]]:
+    def outputs(self, items: list[Track] | None = None) -> list[tuple[str, bytes]]:
         result = []
-        for item in self.all():
+        for item in self.all() if items is None else items:
             if not item.enabled:
                 continue
             assert item.slot is not None
@@ -343,3 +346,8 @@ class Library:
                 _validate_archive(data, item.name)
                 result.append((f"Race/Course/{base}{suffix}.szs", data))
         return result
+
+
+def active_game_names(items: list[Track]) -> dict[int, str]:
+    return {item.slot: item.game_name for item in items
+            if item.enabled and item.slot is not None and item.game_name}

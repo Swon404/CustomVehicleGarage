@@ -532,6 +532,8 @@ class GarageApp(tk.Tk):
                    command=self._deactivate_track).pack(side="left", padx=8)
         ttk.Button(actions, text="EDIT TAGS", style="Secondary.TButton",
                    command=self._edit_track_tags).pack(side="left")
+        ttk.Button(actions, text="IN-GAME NAME", style="Secondary.TButton",
+                   command=self._edit_track_name).pack(side="left", padx=8)
         ttk.Button(actions, text="REMOVE SAVED TRACK", style="Secondary.TButton",
                    command=self._remove_track).pack(side="right")
         ttk.Label(page, text="Course compatibility varies. Without a separate _d file the main course is used "
@@ -624,6 +626,24 @@ class GarageApp(tk.Tk):
                 self._refresh_tracks()
         except (OSError, ValueError, TypeError) as err:
             messagebox.showerror("Track tags", str(err), parent=self)
+
+    def _edit_track_name(self) -> None:
+        try:
+            _, item = self._selected_saved_track()
+            if item is None:
+                return
+            value = simpledialog.askstring(
+                "In-game track name",
+                "Name to show in the game when this track is active.\n"
+                "Leave blank to keep the stock name. Long names may not fit and will stop the build.",
+                initialvalue=item.game_name, parent=self,
+            )
+            if value is not None:
+                item.game_name = value.strip()
+                self.track_library.put(item)
+                self._refresh_tracks()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("In-game track name", str(err), parent=self)
 
     def _remove_track(self) -> None:
         try:
@@ -2161,9 +2181,11 @@ class GarageApp(tk.Tk):
                         f"The selected game image is {imported_game}, but the imported data is {game}. "
                         "Re-import the game on the Setup page."
                     )
-            track_files = self.track_library.outputs() if include_tracks else None
+            saved_tracks = self.track_library.all() if include_tracks else []
+            track_files = self.track_library.outputs(saved_tracks) if include_tracks else None
+            track_names = tracks.active_game_names(saved_tracks)
             result = export.install_mod(self.cache / game, game, build_creations, targets, progress,
-                                        texture_dir(self.root_dir), cancel, track_files)
+                                        texture_dir(self.root_dir), cancel, track_files, track_names)
             if play:
                 dolphin.launch_mod(exe, image, game, self.folders.riivolution, self.root_dir / "dolphin-launch.json")
             return result, shortened

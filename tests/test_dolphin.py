@@ -177,13 +177,19 @@ class DolphinFolderTests(unittest.TestCase):
                 _ensure_dolphin_closed=lambda: True,
                 build_collection=Mock(get=Mock(return_value="garage")),
                 fit_garage_names=Mock(get=Mock(return_value=False)),
-                include_tracks=Mock(get=Mock(return_value=False)),
+                include_tracks=Mock(get=Mock(return_value=True)),
+                track_library=SimpleNamespace(
+                    all=lambda: [SimpleNamespace(enabled=True, slot=2, game_name="New track")],
+                    outputs=lambda items: [("Race/Course/kinoko_course.szs", b"track")],
+                ),
             )
             with patch("vehiclegarage.app.disc.read_game_id", return_value="RMCE01"), \
                     patch("vehiclegarage.app.export.install_mod", return_value=[sd_root]) as install, \
                     patch("vehiclegarage.app.dolphin.launch_mod") as launch:
                 GarageApp._build_mod(app, play=True)
             self.assertEqual(install.call_args.args[:4], (root / "cache" / "RMCE01", "RMCE01", [], [sd_root]))
+            self.assertEqual(install.call_args.args[-2:],
+                             ([("Race/Course/kinoko_course.szs", b"track")], {2: "New track"}))
             launch.assert_called_once_with(exe, image, "RMCE01", sd_root, root / "dolphin-launch.json")
 
     def test_cancelled_build_does_not_launch_dolphin(self):

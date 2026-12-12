@@ -77,6 +77,54 @@ class CreationTests(unittest.TestCase):
 
 
 class ExportTests(unittest.TestCase):
+    def test_track_and_vehicle_names_share_archives_and_track_changes_invalidate_cache(self):
+        messages = [
+            (9100, "Standard Kart S"), (9118, "Standard Kart S"), (9121, "Standard Kart S"),
+            (0x245C, "Luigi Circuit"), (0x2498, "Luigi Circuit"),
+            (0x2454, "Mario Circuit"), (0x2490, "Mario Circuit"),
+        ]
+        source = yaz0.compress(build_u8({"message": {"Common.bmg": build_bmg(messages)}}))
+        for game_id in ("RMCE01", "RMCP01", "RMCJ01", "RMCK01"):
+            with self.subTest(game_id=game_id), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                game, out = root / "game", root / "out"
+                for archive in disc.localized_message_archives(game_id):
+                    path = game / archive
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(source)
+                creation = Creation("Garage", slot=0)
+                with patch.object(export, "patch_vehicle_names_archive",
+                                  wraps=export.patch_vehicle_names_archive) as patch_names:
+                    export.build_mod(game, game_id, [creation], out, track_names={0: "Custom"})
+                    count = len(disc.localized_message_archives(game_id))
+                    self.assertEqual(patch_names.call_count, count)
+                    export.build_mod(game, game_id, [creation], out, track_names={0: "Custom"})
+                    self.assertEqual(patch_names.call_count, count)
+                    export.build_mod(game, game_id, [creation], out, track_names={0: "Second"})
+                    self.assertEqual(patch_names.call_count, count * 2)
+                for archive in disc.localized_message_archives(game_id):
+                    raw = yaz0.decompress((out / export.MOD_FOLDER / archive).read_bytes())
+                    common = u8.read_file(raw, "message/Common.bmg")
+                    for message_id in bmg.vehicle_name_message_ids(0):
+                        self.assertEqual(bmg.read_message(common, message_id), "Garage")
+                    for message_id in bmg.track_name_message_ids(0):
+                        self.assertEqual(bmg.read_message(common, message_id), "Second")
+                    for message_id in bmg.track_name_message_ids(4):
+                        self.assertEqual(bmg.read_message(common, message_id), "Mario Circuit")
+                with self.assertRaisesRegex(ValueError, "Luigi Circuit.*track name is too long"):
+                    export.build_mod(game, game_id, [creation], out, track_names={0: "X" * 100})
+                raw = yaz0.decompress((out / export.MOD_FOLDER / disc.localized_message_archives(game_id)[0]).read_bytes())
+                common = u8.read_file(raw, "message/Common.bmg")
+                self.assertEqual(bmg.read_message(common, 0x245C), "Second")
+
+    def test_track_name_rejects_missing_or_inconsistent_messages(self):
+        source = build_bmg([(0x245C, "Luigi Circuit")])
+        with self.assertRaisesRegex(ValueError, "Luigi Circuit: missing track-name message"):
+            export.build_track_name_bmg(source, {0: "Track"})
+        source = build_bmg([(0x245C, "Luigi Circuit"), (0x2498, "Other")])
+        with self.assertRaisesRegex(ValueError, "do not agree"):
+            export.build_track_name_bmg(source, {0: "Track"})
+
     def test_drive_search_prioritizes_likely_folders_and_can_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
