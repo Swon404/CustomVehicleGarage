@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
-from vehiclegarage import bmg, textures, tracks, u8, yaz0
+from vehiclegarage import bmg, characters, textures, tracks, u8, yaz0
 from vehiclegarage.creations import SLOT_COUNT, Creation, slot_conflicts
 from vehiclegarage.disc import KARTPARAM_ARCHIVES, MACHINE_PARA_PATH, kartparam_archives, localized_message_archives
 from vehiclegarage.kartparam import KartParam
@@ -160,7 +160,8 @@ def riivolution_xml(game_id: str, archives: list[str], title: str = "Custom Vehi
 def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out_root: Path,
                   progress: Progress | None, texture_dir: Path | None, cancel: BuildCancellation,
                   track_files: list[tuple[str, bytes]] | None = None,
-                  track_names: dict[int, str] | None = None) -> None:
+                  track_names: dict[int, str] | None = None,
+                  character_files: list[tuple[str, bytes]] | None = None) -> None:
     active = [c for c in creations if c.enabled]
     conflicts = slot_conflicts(active)
     if conflicts:
@@ -199,6 +200,19 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
     texture_paths = [path for path, _ in texture_files]
     if len(set(texture_paths)) != len(texture_paths):
         raise ValueError("Multiple creations replace the same texture file")
+    character_files = character_files or []
+    character_paths = [path for path, _ in character_files]
+    if len(set(character_paths)) != len(character_paths):
+        raise ValueError("Multiple character packs replace the same race archive")
+    for path in character_paths:
+        prefix = "Race/Kart/"
+        if not path.startswith(prefix) or not any(
+            characters.matches_character(path[len(prefix):], slot) for slot in range(len(characters.CHARACTERS))
+        ):
+            raise ValueError(f"Invalid character output path: {path}")
+    overlap = set(character_paths) & set(texture_paths)
+    if overlap:
+        raise ValueError(f"Character and vehicle textures both replace {sorted(overlap)[0]}; deactivate one first")
 
     archives = [*(available if any(c.stats for c in active) else []), *name_archives]
     outputs = []
@@ -249,6 +263,7 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
             temp_path.unlink(missing_ok=True)
         outputs.append((archive, patched))
     outputs.extend(texture_files)
+    outputs.extend(character_files)
     track_files = track_files or []
     track_paths = [path for path, _ in track_files]
     if len(set(track_paths)) != len(track_paths):
@@ -272,7 +287,7 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
     xml_dir = out_root / "riivolution"
     xml_dir.mkdir(parents=True, exist_ok=True)
     (xml_dir / f"{MOD_FOLDER}.xml").write_text(
-        riivolution_xml(game_id, archives + texture_paths + track_paths), encoding="utf-8"
+        riivolution_xml(game_id, archives + texture_paths + character_paths + track_paths), encoding="utf-8"
     )
 
 
@@ -280,9 +295,11 @@ def build_mod(cache_game: Path, game_id: str, creations: list[Creation], out_roo
               progress: Progress | None = None, texture_dir: Path | None = None,
               cancel: BuildCancellation | None = None,
               track_files: list[tuple[str, bytes]] | None = None,
-              track_names: dict[int, str] | None = None) -> Path:
+              track_names: dict[int, str] | None = None,
+              character_files: list[tuple[str, bytes]] | None = None) -> Path:
     """Build and safely install into one output root."""
-    install_mod(cache_game, game_id, creations, [out_root], progress, texture_dir, cancel, track_files, track_names)
+    install_mod(cache_game, game_id, creations, [out_root], progress, texture_dir, cancel, track_files, track_names,
+                character_files)
     return out_root
 
 
@@ -290,7 +307,8 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
                 progress: Progress | None = None, texture_dir: Path | None = None,
                 cancel: BuildCancellation | None = None,
                 track_files: list[tuple[str, bytes]] | None = None,
-                track_names: dict[int, str] | None = None) -> list[Path]:
+                track_names: dict[int, str] | None = None,
+                character_files: list[tuple[str, bytes]] | None = None) -> list[Path]:
     """Prepare every target before replacing any existing installation."""
     cancel = cancel or BuildCancellation()
     if not targets:
@@ -317,7 +335,8 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
             cancel.check()
             target.mkdir(parents=True, exist_ok=True)
             stages.append(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".cvg-", dir=target))))
-        _build_staged(cache_game, game_id, creations, stages[0], progress, texture_dir, cancel, track_files, track_names)
+        _build_staged(cache_game, game_id, creations, stages[0], progress, texture_dir, cancel, track_files, track_names,
+                      character_files)
         for stage in stages[1:]:
             cancel.check()
             if progress:

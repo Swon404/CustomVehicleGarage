@@ -9,10 +9,16 @@ from vehiclegarage import preview, tracks
 
 
 class TrackBrowser(tk.Toplevel):
-    def __init__(self, app, library: tracks.Library, changed):
+    window_title = "Browse Tracks"
+    heading = "TRACK LIBRARY"
+    item_label = "track"
+    cache_folder = "track-cache"
+    tag_values = ("All", "Custom", "Retro", "Edit", "Texture")
+
+    def __init__(self, app, library, changed):
         super().__init__(app)
         self.app, self.library, self.changed = app, library, changed
-        self.cache = app.root_dir / "track-cache"
+        self.cache = app.root_dir / self.cache_folder
         self.items: dict[str, list[str]] = {}
         self.visible: list[str] = []
         self.details = None
@@ -20,15 +26,17 @@ class TrackBrowser(tk.Toplevel):
         self.content_matches: set[str] = set()
         self.search_job = None
         self.search_generation = 0
-        self.title("Browse Tracks")
+        self.load_generation = 0
+        self.catalogue_error = ""
+        self.title(self.window_title)
         self.transient(app)
         self.geometry("850x600")
         self.minsize(760, 500)
         self.configure(background="#07152d")
         outer = ttk.Frame(self, style="App.TFrame", padding=12)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="TRACK LIBRARY", style="PageTitle.TLabel").pack(anchor="w")
-        ttk.Label(outer, text="1. Select a track.  2. Open its download page and save the file.  "
+        ttk.Label(outer, text=self.heading, style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(outer, text=f"1. Select a {self.item_label}.  2. Open its download page and save the file.  "
                   "3. Return here and import the downloaded SZS or ZIP.",
                   style="Muted.TLabel").pack(anchor="w")
         row = ttk.Frame(outer, style="App.TFrame")
@@ -38,7 +46,7 @@ class TrackBrowser(tk.Toplevel):
         ttk.Entry(row, textvariable=self.search).pack(side="left", fill="x", expand=True)
         self.tag = tk.StringVar(value="All")
         tag_picker = ttk.Combobox(row, textvariable=self.tag, state="readonly", width=10,
-                                  values=("All", "Custom", "Retro", "Edit", "Texture"))
+                                  values=self.tag_values)
         tag_picker.pack(side="left", padx=(8, 0))
         tag_picker.bind("<<ComboboxSelected>>", lambda _event: self._filter())
         ttk.Button(row, text="REFRESH", style="Secondary.TButton",
@@ -58,7 +66,7 @@ class TrackBrowser(tk.Toplevel):
         details = ttk.Frame(body, style="Panel.TFrame", padding=12, width=350)
         details.pack(side="right", fill="y", padx=(8, 0))
         details.pack_propagate(False)
-        self.info = ttk.Label(details, text="Select a track", style="Panel.TLabel", wraplength=320)
+        self.info = ttk.Label(details, text=f"Select a {self.item_label}", style="Panel.TLabel", wraplength=320)
         self.info.pack(anchor="w", fill="x")
         self.preview = ttk.Label(details, text="No preview", style="Panel.TLabel")
         self.preview.pack(anchor="center", pady=6)
@@ -82,16 +90,23 @@ class TrackBrowser(tk.Toplevel):
         super().destroy()
 
     def _load(self, refresh):
-        self.status.config(text="Loading track catalogue...")
+        self.load_generation += 1
+        generation = self.load_generation
+        self.catalogue_error = ""
+        self.status.config(text=f"Loading {self.item_label} catalogue...")
         def done(result, error):
-            if not self.winfo_exists():
+            if not self.winfo_exists() or generation != self.load_generation:
                 return
             if error:
+                self.catalogue_error = str(error)
                 self.status.config(text=f"Catalogue unavailable: {error}")
                 return
             self.items = result
             self._filter()
-        self.app._run_in_background(lambda: tracks.catalogue(self.cache, refresh), done)
+        self.app._run_in_background(lambda: self._catalogue(refresh), done)
+
+    def _catalogue(self, refresh):
+        return tracks.catalogue(self.cache, refresh)
 
     def _filter(self):
         selection = self.listbox.curselection()
@@ -100,6 +115,7 @@ class TrackBrowser(tk.Toplevel):
         tag = self.tag.get()
         self.visible = sorted((name for name, tags in self.items.items()
                                if (tag == "All" or tag in tags)
+                               and self._matches_item(name)
                                and (tracks.matches_search(name + " " + " ".join(tags), query)
                                     or name in self.content_matches)),
                               key=str.casefold)
@@ -112,8 +128,11 @@ class TrackBrowser(tk.Toplevel):
             self.details = None
             self.image = None
             self.preview.config(image="", text="No preview")
-            self.info.config(text="Select a track")
-        self.status.config(text=f"{len(self.visible)} tracks. Tags depend on wiki categories.")
+            self.info.config(text=f"Select a {self.item_label}")
+        self.status.config(text=f"{len(self.visible)} results. Tags depend on wiki categories.")
+
+    def _matches_item(self, name):
+        return True
 
     def _schedule_search(self):
         self.search_generation += 1
@@ -193,7 +212,7 @@ class TrackBrowser(tk.Toplevel):
 
     def _open_download(self):
         if not self.details:
-            messagebox.showinfo("Download", "Select a track first.", parent=self)
+            messagebox.showinfo("Download", f"Select a {self.item_label} first.", parent=self)
             return
         downloads = self.details.get("downloads", [])
         if not downloads:
@@ -212,9 +231,9 @@ class TrackBrowser(tk.Toplevel):
         return ", ".join(tags)
 
     def _import_path(self, path: Path, details, tags: str):
-        return self.library.import_file(path, details["title"] if details else "",
-                                        details.get("author", "") if details else "",
-                                        details["url"] if details else "", tags)
+        return self.library.import_files(path, details["title"] if details else "",
+                                         details.get("author", "") if details else "",
+                                         details["url"] if details else "", tags)
 
     def _done(self, result, error):
         if not self.winfo_exists():
@@ -224,19 +243,25 @@ class TrackBrowser(tk.Toplevel):
             messagebox.showerror("Track import", str(error), parent=self)
             return
         self.changed()
-        self.status.config(text=f"Saved {result.name}. Assign and activate it in My Tracks.")
+        saved = result[0].name if len(result) == 1 else f"{len(result)} tracks"
+        self.status.config(text=f"Saved {saved}. Assign and activate in My Tracks.")
         messagebox.showinfo(
-            "Track saved",
-            f"{result.name} has been added to your saved tracks.\n\n"
+            "Tracks saved",
+            f"{saved} {'has' if len(result) == 1 else 'have'} been added to your saved tracks.\n\n"
             "Close the track library, then choose a stock slot and activate the track in My Tracks.",
             parent=self,
         )
 
     def _import(self):
-        path = self.app._choose_path("track_import", is_file=True, parent=self, title="Choose a track",
-                                     filetypes=[("Track files", "*.szs *.zip"), ("All files", "*.*")])
+        label = getattr(self, "item_label", "track")
+        path = self.app._choose_path(f"{label}_import", is_file=True, parent=self,
+                                     title=f"Choose a {label}",
+                                     filetypes=[(f"{label.title()} files", "*.szs *.zip"), ("All files", "*.*")])
         if path:
             details = self.details
             tags = self._import_tags(details)
-            self.status.config(text="Importing track...")
-            self.app._run_in_background(lambda: self._import_path(Path(path), details, tags), self._done)
+            self.status.config(text=f"Importing {label}...")
+            self._start_import(Path(path), details, tags)
+
+    def _start_import(self, path: Path, details, tags: str):
+        self.app._run_in_background(lambda: self._import_path(path, details, tags), self._done)

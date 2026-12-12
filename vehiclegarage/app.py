@@ -11,7 +11,8 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from vehiclegarage import bmg, disc, dolphin, export, garages, presets, tracks, updater
+from vehiclegarage import bmg, characters, disc, dolphin, export, garages, presets, tracks, updater
+from vehiclegarage.character_browser import CharacterBrowser, import_character_pack
 from vehiclegarage.creations import Creation, slot_conflicts
 from vehiclegarage.kartparam import KartParam
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
@@ -91,6 +92,7 @@ class GarageApp(tk.Tk):
         self.garages = garages.Garages(self.root_dir)
         self.library = self.garages.library()
         self.track_library = tracks.Library(self.root_dir)
+        self.character_library = characters.Library(self.root_dir)
         self.cache = cache_dir(self.root_dir)
         self.stock: KartParam | None = None
         self.editing: Creation | None = None
@@ -103,6 +105,7 @@ class GarageApp(tk.Tk):
         self._build_shell()
         self._build_garage_page()
         self._build_tracks_page()
+        self._build_characters_page()
         self._build_vehicle_page()
         self._build_editor_page()
         self._build_install_page()
@@ -147,7 +150,7 @@ class GarageApp(tk.Tk):
             bordercolor="#4c79aa",
             lightcolor=COLORS["panel_alt"],
             darkcolor=COLORS["panel_alt"],
-            padding=(16, 10),
+            padding=(6, 10),
             font=("Segoe UI", 10, "bold"),
         )
         style.map(
@@ -162,7 +165,7 @@ class GarageApp(tk.Tk):
             bordercolor="#ffe998",
             lightcolor=COLORS["gold"],
             darkcolor=COLORS["gold"],
-            padding=(16, 10),
+            padding=(6, 10),
             font=("Segoe UI", 10, "bold"),
         )
         style.map("NavSelected.TButton", background=[("active", "#ffe36a")])
@@ -336,6 +339,7 @@ class GarageApp(tk.Tk):
             ("garage", "MY GARAGE"),
             ("vehicles", "CHOOSE VEHICLE"),
             ("tracks", "MY TRACKS"),
+            ("characters", "MY CHARACTERS"),
             ("install", "BUILD & INSTALL"),
         ):
             button = ttk.Button(nav, text=label, style="Nav.TButton", command=lambda k=key: self._navigate(k))
@@ -408,6 +412,8 @@ class GarageApp(tk.Tk):
             self._refresh_install_summary()
         if key == "tracks":
             self._refresh_tracks()
+        if key == "characters":
+            self._refresh_characters()
         self.show_page(key)
 
     def _load_stock(self) -> None:
@@ -659,13 +665,184 @@ class GarageApp(tk.Tk):
                                  filetypes=[("Track files", "*.szs *.zip"), ("All files", "*.*")])
         if not path:
             return
-        def done(item, error):
+        def done(items, error):
             if error:
                 messagebox.showerror("Track import", str(error), parent=self)
             else:
                 self._refresh_tracks()
-                messagebox.showinfo("Track saved", f"{item.name} is saved. Select a slot to activate it.", parent=self)
-        self._run_in_background(lambda: self.track_library.import_file(Path(path)), done)
+                saved = items[0].name if len(items) == 1 else f"{len(items)} tracks"
+                messagebox.showinfo("Tracks saved", f"{saved} {'is' if len(items) == 1 else 'are'} saved. "
+                                    "Select a slot to activate each track.", parent=self)
+        self._run_in_background(lambda: self.track_library.import_files(Path(path)), done)
+
+    def _build_characters_page(self) -> None:
+        page = self._new_page("characters")
+        ttk.Label(page, text="MY CHARACTERS", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(page, text="Select a stock character, then browse or import a compatible character pack.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(2, 8))
+        buttons = ttk.Frame(page, style="App.TFrame")
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="BROWSE CHARACTERS", style="Primary.TButton",
+                   command=self._browse_characters).pack(side="left")
+        ttk.Button(buttons, text="IMPORT SZS / ZIP", style="Secondary.TButton",
+                   command=self._import_character).pack(side="left", padx=8)
+        ttk.Label(buttons, text="Search saved:", style="App.TLabel").pack(side="left", padx=(8, 4))
+        self.character_search = tk.StringVar()
+        ttk.Entry(buttons, textvariable=self.character_search).pack(side="left", fill="x", expand=True)
+        self.character_search.trace_add("write", lambda *_: self._refresh_characters())
+        body = ttk.Frame(page, style="App.TFrame")
+        body.pack(fill="both", expand=True, pady=8)
+        left = ttk.Frame(body, style="App.TFrame")
+        left.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        ttk.Label(left, text="STOCK CHARACTERS", style="Section.TLabel").pack(anchor="w")
+        slot_list = ttk.Frame(left, style="App.TFrame")
+        slot_list.pack(fill="both", expand=True)
+        self.character_slots = ttk.Treeview(slot_list, columns=("replacement",), show="tree headings", selectmode="browse")
+        self.character_slots.heading("#0", text="Character")
+        self.character_slots.heading("replacement", text="Active replacement")
+        self.character_slots.column("#0", width=140)
+        self.character_slots.column("replacement", width=170)
+        slot_scroll = ttk.Scrollbar(slot_list, orient="vertical", command=self.character_slots.yview)
+        self.character_slots.configure(yscrollcommand=slot_scroll.set)
+        slot_scroll.pack(side="right", fill="y")
+        self.character_slots.pack(side="left", fill="both", expand=True)
+        right = ttk.Frame(body, style="App.TFrame")
+        right.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        ttk.Label(right, text="SAVED CHARACTERS", style="Section.TLabel").pack(anchor="w")
+        saved_list = ttk.Frame(right, style="App.TFrame")
+        saved_list.pack(fill="both", expand=True)
+        self.saved_characters = ttk.Treeview(saved_list, columns=("state",), show="tree headings", selectmode="browse")
+        self.saved_characters.heading("#0", text="Pack")
+        self.saved_characters.heading("state", text="Status")
+        self.saved_characters.column("#0", width=160)
+        self.saved_characters.column("state", width=170)
+        saved_scroll = ttk.Scrollbar(saved_list, orient="vertical", command=self.saved_characters.yview)
+        self.saved_characters.configure(yscrollcommand=saved_scroll.set)
+        saved_scroll.pack(side="right", fill="y")
+        self.saved_characters.pack(side="left", fill="both", expand=True)
+        self.character_slots.bind("<<TreeviewSelect>>", lambda _event: self._refresh_saved_characters())
+        actions = ttk.Frame(page, style="App.TFrame")
+        actions.pack(side="bottom", fill="x", before=body)
+        ttk.Button(actions, text="ACTIVATE", style="Primary.TButton",
+                   command=self._activate_character).pack(side="left")
+        ttk.Button(actions, text="DEACTIVATE", style="Secondary.TButton",
+                   command=self._deactivate_character).pack(side="left", padx=8)
+        ttk.Button(actions, text="REMOVE SAVED", style="Secondary.TButton",
+                   command=self._remove_character).pack(side="left")
+        ttk.Label(page, text="Packs replace race archives for their original character and included vehicles only. "
+                  "Portraits and sounds remain unchanged.", style="Muted.TLabel", wraplength=950).pack(
+                      side="bottom", anchor="w", pady=6, before=body)
+
+    def _refresh_characters(self) -> None:
+        try:
+            items = self.character_library.all()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Saved characters", str(err), parent=self)
+            return
+        selected_slot = self.character_slots.selection()
+        self.character_slots.delete(*self.character_slots.get_children())
+        active = {item.slot: item for item in items if item.enabled}
+        for slot, (name, _) in enumerate(characters.CHARACTERS):
+            self.character_slots.insert("", "end", iid=str(slot), text=name,
+                                        values=(active[slot].name if slot in active else "Stock",))
+        if selected_slot and self.character_slots.exists(selected_slot[0]):
+            self.character_slots.selection_set(selected_slot[0])
+        self._refresh_saved_characters(items)
+
+    def _refresh_saved_characters(self, items: list[characters.CharacterPack] | None = None) -> None:
+        if items is None:
+            try:
+                items = self.character_library.all()
+            except (OSError, ValueError, TypeError) as err:
+                messagebox.showerror("Saved characters", str(err), parent=self)
+                return
+        selected_slot, selected_pack = self.character_slots.selection(), self.saved_characters.selection()
+        self.saved_characters.delete(*self.saved_characters.get_children())
+        query = self.character_search.get()
+        for item in items:
+            if not selected_slot or item.slot != int(selected_slot[0]) or not tracks.matches_search(
+                f"{item.name} {item.author} {item.tags} {item.source}", query
+            ):
+                continue
+            state = ("Active: " if item.enabled else "Inactive: ") + characters.CHARACTERS[item.slot][0]
+            self.saved_characters.insert("", "end", iid=item.id, text=item.name, values=(state,))
+        if selected_pack and self.saved_characters.exists(selected_pack[0]):
+            self.saved_characters.selection_set(selected_pack[0])
+
+    def _character_slot(self):
+        selected = self.character_slots.selection()
+        if not selected:
+            messagebox.showinfo("Choose a character", "Select a stock character first.", parent=self)
+            return None
+        return int(selected[0])
+
+    def _selected_character_pack(self):
+        selected = self.saved_characters.selection()
+        if not selected:
+            messagebox.showinfo("Choose a character", "Select a saved character pack first.", parent=self)
+            return None
+        item = next((item for item in self.character_library.all() if item.id == selected[0]), None)
+        if item is None:
+            raise ValueError("This saved character pack no longer exists")
+        return item
+
+    def _browse_characters(self) -> None:
+        slot = self._character_slot()
+        if slot is not None:
+            CharacterBrowser(self, self.character_library, self._refresh_characters, slot)
+
+    def _import_character(self) -> None:
+        slot = self._character_slot()
+        if slot is None:
+            return
+        path = self._choose_path("character_import", is_file=True, parent=self, title="Choose a character pack",
+                                 filetypes=[("Character files", "*.szs *.zip"), ("All files", "*.*")])
+        if not path:
+            return
+        def done(item, error):
+            if error:
+                messagebox.showerror("Character import", str(error), parent=self)
+            elif item is not None:
+                self._refresh_characters()
+                messagebox.showinfo("Character saved", f"{item.name} is saved. Select it to activate it.", parent=self)
+        import_character_pack(self, self, self.character_library, Path(path), slot, done)
+
+    def _activate_character(self) -> None:
+        try:
+            item = self._selected_character_pack()
+            if item is None:
+                return
+            slot = self._character_slot()
+            if slot is None:
+                return
+            if item.slot != slot:
+                raise ValueError(f"This pack is for {characters.CHARACTERS[item.slot][0]}; select that character.")
+            if any(other.enabled and other.slot == slot and other.id != item.id for other in self.character_library.all()):
+                raise ValueError("This character already has an active pack. Deactivate it first.")
+            item.enabled = True
+            self.character_library.put(item)
+            self._refresh_characters()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Activate character", str(err), parent=self)
+
+    def _deactivate_character(self) -> None:
+        try:
+            item = self._selected_character_pack()
+            if item is not None:
+                item.enabled = False
+                self.character_library.put(item)
+                self._refresh_characters()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Deactivate character", str(err), parent=self)
+
+    def _remove_character(self) -> None:
+        try:
+            item = self._selected_character_pack()
+            if item is not None and messagebox.askyesno("Remove character", f"Remove {item.name}?", parent=self):
+                self.character_library.remove(item)
+                self._refresh_characters()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Remove character", str(err), parent=self)
 
     def _build_garage_page(self) -> None:
         page = self._new_page("garage")
@@ -1928,6 +2105,7 @@ class GarageApp(tk.Tk):
                              "\nCustom tracks are off. Building removes previously installed track replacements.")
         except (OSError, ValueError, TypeError) as err:
             track_summary = f"\nCould not read saved tracks: {err}"
+        track_summary += "\nActive character replacements are included; manage them in My Characters."
         if self.build_collection.get() == "onny":
             draft = "\nDevelopment draft will be used." if not OFFICIAL_RELEASE and (self.root_dir / presets.DRAFT_FILE).is_file() else ""
             self.install_summary.config(
@@ -2185,7 +2363,8 @@ class GarageApp(tk.Tk):
             track_files = self.track_library.outputs(saved_tracks) if include_tracks else None
             track_names = tracks.active_game_names(saved_tracks)
             result = export.install_mod(self.cache / game, game, build_creations, targets, progress,
-                                        texture_dir(self.root_dir), cancel, track_files, track_names)
+                                        texture_dir(self.root_dir), cancel, track_files, track_names,
+                                        character_files=characters.Library(self.root_dir).outputs())
             if play:
                 dolphin.launch_mod(exe, image, game, self.folders.riivolution, self.root_dir / "dolphin-launch.json")
             return result, shortened

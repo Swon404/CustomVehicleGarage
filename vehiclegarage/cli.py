@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from vehiclegarage import disc, export, presets, tracks
+from vehiclegarage import characters, disc, export, presets, tracks
 from vehiclegarage.garages import Garages
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
 
@@ -31,7 +31,8 @@ def build(args: argparse.Namespace) -> int:
     track_files = track_library.outputs(saved_tracks) if settings.include_tracks else None
     out = export.build_mod(cache_dir(root) / settings.game_id, settings.game_id, creations, Path(args.out),
                            texture_dir=texture_dir(root), track_files=track_files,
-                           track_names=tracks.active_game_names(saved_tracks))
+                           track_names=tracks.active_game_names(saved_tracks),
+                           character_files=characters.Library(root).outputs())
     print(f"wrote mod to {out}")
     return 0
 

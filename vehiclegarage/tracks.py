@@ -211,7 +211,7 @@ def _validate_archive(data: bytes, filename: str) -> None:
         raise ValueError(f"{filename}: invalid track archive ({error})") from error
 
 
-def _import_files(path: Path) -> tuple[bytes, bytes | None]:
+def _import_files(path: Path) -> list[tuple[str, bytes, bytes | None]]:
     if path.stat().st_size > textures.MAX_PACK:
         raise ValueError("Track download is too large")
     if path.suffix.lower() == ".szs":
@@ -222,6 +222,7 @@ def _import_files(path: Path) -> tuple[bytes, bytes | None]:
         if sibling.is_file() and sibling.stat().st_size > textures.MAX_DOWNLOAD:
             raise ValueError("Multiplayer track archive is too large")
         multiplayer = sibling.read_bytes() if sibling.is_file() else None
+        files = [(path.stem, main, multiplayer)]
     elif path.suffix.lower() == ".zip":
         try:
             with zipfile.ZipFile(path) as archive:
@@ -229,6 +230,7 @@ def _import_files(path: Path) -> tuple[bytes, bytes | None]:
                 if len(entries) > textures.MAX_ENTRIES:
                     raise ValueError("ZIP contains too many files")
                 candidates = []
+                seen = set()
                 for entry in entries:
                     parts = PurePosixPath(entry.filename.replace("\\", "/"))
                     if parts.is_absolute() or ".." in parts.parts or ":" in entry.filename:
@@ -236,25 +238,39 @@ def _import_files(path: Path) -> tuple[bytes, bytes | None]:
                     if not entry.is_dir() and parts.suffix.lower() == ".szs":
                         if entry.file_size > textures.MAX_DOWNLOAD:
                             raise ValueError("Track archive is too large")
+                        key = str(parts).casefold()
+                        if key in seen:
+                            raise ValueError(f"ZIP contains duplicate track path: {parts}")
+                        seen.add(key)
                         candidates.append((parts, entry))
+                if sum(entry.file_size for _, entry in candidates) > textures.MAX_PACK:
+                    raise ValueError("Track archives in ZIP are too large")
                 mains = [(p, e) for p, e in candidates if not p.stem.lower().endswith("_d")]
-                if len(mains) != 1:
-                    raise ValueError("ZIP must contain exactly one main SZS; extract the desired track first")
-                main_path, main_entry = mains[0]
-                variants = [e for p, e in candidates if p.parent == main_path.parent
-                            and p.stem.lower() == main_path.stem.lower() + "_d"]
-                if len(variants) > 1:
-                    raise ValueError("ZIP contains multiple multiplayer variants")
-                main = archive.read(main_entry)
-                multiplayer = archive.read(variants[0]) if variants else None
+                if not mains:
+                    raise ValueError("ZIP contains no main track SZS")
+                entries_by_path = {str(p).casefold(): e for p, e in candidates}
+                expected_variants = {
+                    str(p.with_name(p.stem + "_d" + p.suffix)).casefold() for p, _ in mains
+                }
+                for p, _ in candidates:
+                    if p.stem.lower().endswith("_d") and str(p).casefold() not in expected_variants:
+                        raise ValueError(f"ZIP contains a multiplayer SZS without its main track: {p}")
+                names = [p.stem.casefold() for p, _ in mains]
+                files = []
+                for main_path, main_entry in mains:
+                    variant = entries_by_path.get(str(main_path.with_name(
+                        main_path.stem + "_d" + main_path.suffix)).casefold())
+                    title = str(main_path.with_suffix("")) if names.count(main_path.stem.casefold()) > 1 else main_path.stem
+                    files.append((title, archive.read(main_entry), archive.read(variant) if variant else None))
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
             raise ValueError(f"Cannot read track ZIP: {error}") from error
     else:
-        raise ValueError("Choose an SZS or ZIP file")
-    _validate_archive(main, path.name)
-    if multiplayer is not None:
-        _validate_archive(multiplayer, "multiplayer SZS")
-    return main, multiplayer
+        raise ValueError("Choose an SZS or ZIP file; extract RAR and other formats first")
+    for title, main, multiplayer in files:
+        _validate_archive(main, title)
+        if multiplayer is not None:
+            _validate_archive(multiplayer, f"{title} multiplayer SZS")
+    return files
 
 
 class Library:
@@ -313,7 +329,13 @@ class Library:
             self.save([existing for existing in items if existing.id != item.id])
 
     def import_file(self, path: Path, name: str = "", author: str = "", source: str = "", tags: str = "") -> Track:
-        main, multiplayer = _import_files(path)
+        return self.import_files(path, name, author, source, tags, single=True)[0]
+
+    def import_files(self, path: Path, name: str = "", author: str = "", source: str = "", tags: str = "",
+                     *, single: bool = False) -> list[Track]:
+        files = _import_files(path)
+        if single and len(files) != 1:
+            raise ValueError("This ZIP contains multiple tracks; import it from My Tracks")
         self.files.mkdir(parents=True, exist_ok=True)
         def store(data: bytes) -> str:
             digest = hashlib.sha256(data).hexdigest()
@@ -321,13 +343,17 @@ class Library:
             if not destination.is_file() or hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
                 destination.write_bytes(data)
             return digest
-        item = Track(uuid.uuid4().hex, name or path.stem, store(main),
-                     store(multiplayer) if multiplayer is not None else "", author, source, tags)
+        imported = [
+            Track(uuid.uuid4().hex, (name or path.stem) if len(files) == 1 else title, store(main),
+                  store(multiplayer) if multiplayer is not None else "",
+                  author if len(files) == 1 else "", source, tags)
+            for title, main, multiplayer in files
+        ]
         with self.lock:
             items = self.all()
-            items.append(item)
+            items.extend(imported)
             self.save(items)
-        return item
+        return imported
 
     def outputs(self, items: list[Track] | None = None) -> list[tuple[str, bytes]]:
         result = []

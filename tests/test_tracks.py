@@ -117,13 +117,59 @@ class TrackTests(unittest.TestCase):
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("a.szs", course())
                 z.writestr("b.szs", course())
-            with self.assertRaisesRegex(ValueError, "exactly one"):
+            with self.assertRaisesRegex(ValueError, "multiple tracks"):
                 library.import_file(archive)
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("../course.szs", course())
             with self.assertRaisesRegex(ValueError, "unsafe"):
                 library.import_file(archive)
             self.assertEqual(library.all(), [])
+
+    def test_imports_multiple_tracks_and_pairs_multiplayer_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / "pack.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("first/course.szs", course(b"first"))
+                z.writestr("first/course_d.szs", course(b"split"))
+                z.writestr("second/course.szs", course(b"second"))
+                z.writestr("notes.txt", "notes")
+            library = tracks.Library(root / "data")
+            items = library.import_files(archive, "Catalogue title", "Creator", "source", "Retro")
+            self.assertEqual([x.name for x in items], ["first/course", "second/course"])
+            self.assertEqual([x.name for x in library.all()], [x.name for x in items])
+            self.assertTrue(all(not x.enabled and x.slot is None and not x.author for x in items))
+            self.assertTrue(all(x.source == "source" and x.tags == "Retro" for x in items))
+            self.assertEqual((library.files / (items[0].multiplayer_digest + ".szs")).read_bytes(), course(b"split"))
+            self.assertEqual(items[1].multiplayer_digest, "")
+
+    def test_multi_track_import_is_atomic_for_invalid_or_ambiguous_entries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / "pack.zip"
+            library = tracks.Library(root / "data")
+            for entries, error in (
+                ([("first.szs", course()), ("bad.szs", b"bad")], "bad:"),
+                ([("first.szs", course()), ("orphan_d.szs", course())], "without its main"),
+                ([("First.szs", course()), ("first.SZS", course())], "duplicate track path"),
+                ([("first.szs", course()), ("../second.szs", course())], "unsafe"),
+            ):
+                with self.subTest(error=error):
+                    with zipfile.ZipFile(archive, "w") as z:
+                        for name, data in entries:
+                            z.writestr(name, data)
+                    with self.assertRaisesRegex(ValueError, error):
+                        library.import_files(archive)
+                    self.assertEqual(library.all(), [])
+
+    def test_browser_confirms_multiple_saved_tracks(self):
+        browser = SimpleNamespace(winfo_exists=lambda: True, status=Mock(), changed=Mock())
+        items = [SimpleNamespace(name="First"), SimpleNamespace(name="Second")]
+        with patch("vehiclegarage.track_browser.messagebox.showinfo") as confirmation:
+            TrackBrowser._done(browser, items, None)
+        self.assertIn("2 tracks", confirmation.call_args.args[1])
+        self.assertIn("My Tracks", confirmation.call_args.args[1])
+        browser.changed.assert_called_once()
 
     def test_checksum_failure_prevents_install(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -300,6 +346,15 @@ class TrackTests(unittest.TestCase):
                 self.assertIn("3DS Course", confirmation.call_args.args[1])
                 self.assertIn("My Tracks", confirmation.call_args.args[1])
                 self.assertEqual(confirmation.call_args.kwargs["parent"], browser)
+                pack = root / "pack.zip"
+                with zipfile.ZipFile(pack, "w") as archive:
+                    archive.writestr("first.szs", course(b"first"))
+                    archive.writestr("second.szs", course(b"second"))
+                app._choose_path.return_value = str(pack)
+                browser._import()
+                self.assertEqual([x.name for x in app.track_library.all()],
+                                 ["3DS Course", "first", "second"])
+                self.assertIn("2 tracks", confirmation.call_args.args[1])
                 browser.geometry("760x500")
                 browser.update()
                 panel = browser.info.master
@@ -343,16 +398,16 @@ class TrackTests(unittest.TestCase):
     def test_browser_shows_import_progress_only_after_file_is_chosen(self):
         app = SimpleNamespace(_choose_path=Mock(return_value="course.szs"), _run_in_background=Mock())
         browser = SimpleNamespace(app=app, details=None, status=Mock(), _import_tags=Mock(return_value=""),
-                                  _import_path=Mock(), _done=Mock())
+                                  _start_import=Mock())
         TrackBrowser._import(browser)
         browser.status.config.assert_called_once_with(text="Importing track...")
-        app._run_in_background.assert_called_once()
+        browser._start_import.assert_called_once()
         app._choose_path.return_value = ""
         browser.status.reset_mock()
-        app._run_in_background.reset_mock()
+        browser._start_import.reset_mock()
         TrackBrowser._import(browser)
         browser.status.config.assert_not_called()
-        app._run_in_background.assert_not_called()
+        browser._start_import.assert_not_called()
 
 
 if __name__ == "__main__":

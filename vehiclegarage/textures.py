@@ -110,15 +110,23 @@ def _validate_szs(data: bytes, filename: str) -> None:
         raise ValueError(f"{filename}: invalid vehicle archive ({err})") from err
 
 
-def import_pack(path: Path, slot: int, storage: Path, name: str = "", source: str = "", author: str = "") -> TexturePack:
-    """Import only correctly named race archives; do not extract arbitrary ZIP paths."""
-    if not 0 <= slot < len(VEHICLE_PREFIXES):
-        raise ValueError("Choose a valid vehicle first")
+class PackVariants(ValueError):
+    def __init__(self, folders: tuple[str, ...]):
+        super().__init__("The ZIP contains alternative folders for the same race archives")
+        self.folders = folders
+
+
+def read_pack_files(path: Path, matches, *, allow_variants: bool = False,
+                    variant: str | None = None) -> dict[str, bytes]:
     if path.stat().st_size > MAX_PACK:
         raise ValueError("Texture download is too large")
     items: dict[str, bytes] = {}
     if path.suffix.lower() == ".szs":
-        if matches_slot(path.name, slot):
+        if variant is not None:
+            raise ValueError("This file no longer contains ZIP alternatives")
+        if matches(path.name):
+            if path.stat().st_size > MAX_DOWNLOAD:
+                raise ValueError(f"{path.name} is too large")
             items[path.name] = path.read_bytes()
     elif path.suffix.lower() == ".zip":
         try:
@@ -127,25 +135,54 @@ def import_pack(path: Path, slot: int, storage: Path, name: str = "", source: st
                 if len(entries) > MAX_ENTRIES:
                     raise ValueError("ZIP contains too many files")
                 total = 0
+                matched = []
                 for entry in entries:
                     parts = PurePosixPath(entry.filename.replace("\\", "/"))
                     if parts.is_absolute() or ".." in parts.parts or ":" in entry.filename:
                         raise ValueError("ZIP contains an unsafe path")
                     filename = parts.name
-                    if entry.is_dir() or not matches_slot(filename, slot):
+                    if entry.is_dir() or not matches(filename):
                         continue
-                    if filename in items:
-                        raise ValueError(f"ZIP contains more than one {filename}")
                     if entry.file_size > MAX_DOWNLOAD:
                         raise ValueError(f"{filename} is too large")
                     total += entry.file_size
                     if total > MAX_PACK:
                         raise ValueError("Texture files are too large")
-                    items[filename] = archive.read(entry)
+                    matched.append((entry, parts))
+                by_name: dict[str, list[PurePosixPath]] = {}
+                for _, parts in matched:
+                    by_name.setdefault(parts.name, []).append(parts)
+                duplicates = {name: paths for name, paths in by_name.items() if len(paths) > 1}
+                if duplicates and not allow_variants:
+                    raise ValueError(f"ZIP contains more than one {next(iter(duplicates))}")
+                if any(len(set(paths)) != len(paths) for paths in duplicates.values()):
+                    raise ValueError("ZIP contains duplicate files in the same folder; extract it and choose a version")
+                folders = tuple(sorted({str(parts.parent) for paths in duplicates.values() for parts in paths}))
+                if folders and variant is None:
+                    raise PackVariants(folders)
+                if variant is not None:
+                    if variant not in folders:
+                        raise ValueError("The chosen ZIP alternative is no longer available")
+                    selected = PurePosixPath(variant)
+                    included = {selected, *selected.parents}
+                    if any(not any(parts.parent in included for parts in paths) for paths in duplicates.values()):
+                        raise ValueError("ZIP has separate sets of alternatives; extract it and choose the files to import")
+                    matched = [(entry, parts) for entry, parts in matched if parts.parent in included]
+                    matched.sort(key=lambda pair: len(pair[1].parent.parts))
+                for entry, parts in matched:
+                    items[parts.name] = archive.read(entry)
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as err:
             raise ValueError(f"Cannot read texture ZIP: {err}") from err
     else:
         raise ValueError("Choose an SZS or ZIP file. Other archive formats must be extracted first.")
+    return items
+
+
+def import_pack(path: Path, slot: int, storage: Path, name: str = "", source: str = "", author: str = "") -> TexturePack:
+    """Import only correctly named race archives; do not extract arbitrary ZIP paths."""
+    if not 0 <= slot < len(VEHICLE_PREFIXES):
+        raise ValueError("Choose a valid vehicle first")
+    items = read_pack_files(path, lambda filename: matches_slot(filename, slot))
     if not items:
         raise ValueError(
             f"No matching {VEHICLE_PREFIXES[slot]}-<character>.szs files found for this vehicle. "
@@ -269,11 +306,15 @@ def vehicle_search(name: str, cache: Path, refresh: bool = False) -> list[str]:
     return result
 
 
-class _VehicleIndexParser(HTMLParser):
-    """Read the wiki's vehicle columns, including cells spanning multiple rows."""
+class _WikiIndexParser(HTMLParser):
+    """Read a wiki index column, including cells spanning multiple rows."""
 
-    def __init__(self):
+    def __init__(self, column: str, names: list[str]):
         super().__init__()
+        self.column = column
+        self.names = {name.casefold(): name for name in names}
+        alternatives = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        self.pattern = re.compile(r"(?<!\w)(?:" + alternatives + r")(?!\w)", re.IGNORECASE)
         self.depth = 0
         self.in_row = False
         self.cell = None
@@ -281,7 +322,7 @@ class _VehicleIndexParser(HTMLParser):
         self.spans: dict[int, tuple[int, dict]] = {}
         self.headers: dict[str, int] = {}
         self.index: dict[str, set[str]] = {}
-        self.vehicle_tables = 0
+        self.matching_tables = 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -302,9 +343,9 @@ class _VehicleIndexParser(HTMLParser):
                 rowspan = int(attrs.get("rowspan", "1"))
                 colspan = int(attrs.get("colspan", "1"))
             except ValueError as err:
-                raise ValueError("Invalid span in wiki vehicle list") from err
+                raise ValueError("Invalid span in wiki index") from err
             if not 1 <= rowspan <= 100 or not 1 <= colspan <= 100:
-                raise ValueError("Unsupported span in wiki vehicle list")
+                raise ValueError("Unsupported span in wiki index")
             self.cell = {"text": [], "title": "", "header": tag == "th", "rowspan": rowspan, "colspan": colspan}
         elif self.depth == 1 and self.cell is not None and tag == "a" and not self.cell["title"]:
             path = urllib.parse.urlsplit(attrs.get("href", "")).path
@@ -327,7 +368,7 @@ class _VehicleIndexParser(HTMLParser):
             for offset in range(self.cell["colspan"]):
                 target = column + offset
                 if target in self.row:
-                    raise ValueError("Overlapping spans in wiki vehicle list")
+                    raise ValueError("Overlapping spans in wiki index")
                 self.row[target] = self.cell
                 if self.cell["rowspan"] > 1:
                     self.spans[target] = (self.cell["rowspan"] - 1, self.cell)
@@ -339,16 +380,16 @@ class _VehicleIndexParser(HTMLParser):
                     " ".join(cell["text"]).strip().casefold(): column
                     for column, cell in self.row.items()
                 }
-                if "title" in self.headers and "vehicle" in self.headers:
-                    self.vehicle_tables += 1
-            elif "title" in self.headers and "vehicle" in self.headers:
+                if "title" in self.headers and self.column in self.headers:
+                    self.matching_tables += 1
+            elif "title" in self.headers and self.column in self.headers:
                 title_cell = self.row.get(self.headers["title"])
-                vehicle_cell = self.row.get(self.headers["vehicle"])
-                if title_cell and vehicle_cell and title_cell["title"]:
-                    text = " ".join(vehicle_cell["text"]).casefold()
-                    for vehicle in VEHICLES:
-                        if re.search(r"(?<!\w)" + re.escape(vehicle.name.casefold()) + r"(?!\w)", text):
-                            self.index.setdefault(vehicle.name, set()).add(title_cell["title"])
+                value_cell = self.row.get(self.headers[self.column])
+                if title_cell and value_cell and title_cell["title"]:
+                    text = " ".join(value_cell["text"])
+                    for match in self.pattern.finditer(text):
+                        name = self.names[match.group().casefold()]
+                        self.index.setdefault(name, set()).add(title_cell["title"])
 
 
 def vehicle_index(cache: Path, refresh: bool = False) -> dict[str, list[str]]:
@@ -365,10 +406,10 @@ def vehicle_index(cache: Path, refresh: bool = False) -> dict[str, list[str]]:
             raise ValueError("Cached vehicle list is invalid; refresh the catalogue.")
         return result
     data = _api({"action": "parse", "page": VEHICLE_INDEX_PAGE, "prop": "text"})
-    parser = _VehicleIndexParser()
+    parser = _WikiIndexParser("vehicle", [vehicle.name for vehicle in VEHICLES])
     parser.feed(data["parse"]["text"]["*"])
     parser.close()
-    if not parser.vehicle_tables or not parser.index:
+    if not parser.matching_tables or not parser.index:
         raise ValueError("The wiki vehicle list has no recognised vehicle entries.")
     result = {name: sorted(titles) for name, titles in parser.index.items()}
     path.parent.mkdir(parents=True, exist_ok=True)
