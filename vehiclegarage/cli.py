@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from vehiclegarage import disc, export, presets
+from vehiclegarage import disc, export, presets, tracks
 from vehiclegarage.garages import Garages
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
 
@@ -26,7 +26,9 @@ def build(args: argparse.Namespace) -> int:
         creations, shortened = presets.fit_names(active, cache_dir(root) / settings.game_id, settings.game_id, lambda: None)
         if shortened:
             print("Shortened vehicle names: " + ", ".join(shortened))
-    out = export.build_mod(cache_dir(root) / settings.game_id, settings.game_id, creations, Path(args.out), texture_dir=texture_dir(root))
+    track_files = tracks.Library(root).outputs() if settings.include_tracks else None
+    out = export.build_mod(cache_dir(root) / settings.game_id, settings.game_id, creations, Path(args.out),
+                           texture_dir=texture_dir(root), track_files=track_files)
     print(f"wrote mod to {out}")
     return 0
 

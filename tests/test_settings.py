@@ -9,6 +9,15 @@ from vehiclegarage.settings import Settings
 
 
 class PickerTests(unittest.TestCase):
+    def test_tracks_enabled_by_default_but_saved_choice_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertTrue(Settings.load(root).include_tracks)
+            (root / "settings.json").write_text('{"disc": "old.rvz"}', encoding="utf-8")
+            self.assertTrue(Settings.load(root).include_tracks)
+            Settings(include_tracks=False).save(root)
+            self.assertFalse(Settings.load(root).include_tracks)
+
     def test_remembers_separate_folders_and_ignores_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

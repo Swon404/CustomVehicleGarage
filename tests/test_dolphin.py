@@ -177,6 +177,7 @@ class DolphinFolderTests(unittest.TestCase):
                 _ensure_dolphin_closed=lambda: True,
                 build_collection=Mock(get=Mock(return_value="garage")),
                 fit_garage_names=Mock(get=Mock(return_value=False)),
+                include_tracks=Mock(get=Mock(return_value=False)),
             )
             with patch("vehiclegarage.app.disc.read_game_id", return_value="RMCE01"), \
                     patch("vehiclegarage.app.export.install_mod", return_value=[sd_root]) as install, \
@@ -202,6 +203,7 @@ class DolphinFolderTests(unittest.TestCase):
                 _ensure_dolphin_closed=lambda: True,
                 build_collection=Mock(get=Mock(return_value="garage")),
                 fit_garage_names=Mock(get=Mock(return_value=False)),
+                include_tracks=Mock(get=Mock(return_value=False)),
             )
             def run(work, done):
                 try:

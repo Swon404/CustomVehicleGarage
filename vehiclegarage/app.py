@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from vehiclegarage import bmg, disc, dolphin, export, garages, presets, updater
+from vehiclegarage import bmg, disc, dolphin, export, garages, presets, tracks, updater
 from vehiclegarage.creations import Creation, slot_conflicts
 from vehiclegarage.kartparam import KartParam
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
@@ -19,6 +19,7 @@ from vehiclegarage.stats import (
     ADVANCED_FIELDS, BARS, advanced_slider_range, format_value, parse_advanced_value, same_game_value,
 )
 from vehiclegarage.texture_browser import TextureBrowser
+from vehiclegarage.track_browser import TrackBrowser
 from vehiclegarage.textures import TexturePack
 from vehiclegarage.vehicles import VEHICLES, WEIGHT_CLASSES
 from vehiclegarage.version import OFFICIAL_RELEASE, VERSION
@@ -89,6 +90,7 @@ class GarageApp(tk.Tk):
         self.settings = Settings.load(self.root_dir)
         self.garages = garages.Garages(self.root_dir)
         self.library = self.garages.library()
+        self.track_library = tracks.Library(self.root_dir)
         self.cache = cache_dir(self.root_dir)
         self.stock: KartParam | None = None
         self.editing: Creation | None = None
@@ -100,6 +102,7 @@ class GarageApp(tk.Tk):
 
         self._build_shell()
         self._build_garage_page()
+        self._build_tracks_page()
         self._build_vehicle_page()
         self._build_editor_page()
         self._build_install_page()
@@ -332,6 +335,7 @@ class GarageApp(tk.Tk):
         for key, label in (
             ("garage", "MY GARAGE"),
             ("vehicles", "CHOOSE VEHICLE"),
+            ("tracks", "MY TRACKS"),
             ("install", "BUILD & INSTALL"),
         ):
             button = ttk.Button(nav, text=label, style="Nav.TButton", command=lambda k=key: self._navigate(k))
@@ -402,6 +406,8 @@ class GarageApp(tk.Tk):
             return
         if key == "install":
             self._refresh_install_summary()
+        if key == "tracks":
+            self._refresh_tracks()
         self.show_page(key)
 
     def _load_stock(self) -> None:
@@ -476,6 +482,170 @@ class GarageApp(tk.Tk):
         self._run_in_background(lambda: updater.install_release(release), installed)
 
     # ---------- garage page ----------
+
+    def _build_tracks_page(self) -> None:
+        page = self._new_page("tracks")
+        ttk.Label(page, text="MY TRACKS", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(page, text="Choose a stock slot and a saved track, then activate it. Build to install changes.",
+                  style="Muted.TLabel").pack(anchor="w", pady=(2, 8))
+        buttons = ttk.Frame(page, style="App.TFrame")
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="BROWSE TRACKS", style="Primary.TButton",
+                   command=lambda: TrackBrowser(self, self.track_library, self._refresh_tracks)).pack(side="left")
+        ttk.Button(buttons, text="IMPORT SZS / ZIP", style="Secondary.TButton",
+                   command=self._import_track).pack(side="left", padx=8)
+        ttk.Label(buttons, text="Search saved tracks:", style="App.TLabel").pack(side="left", padx=(12, 4))
+        self.track_search = tk.StringVar()
+        ttk.Entry(buttons, textvariable=self.track_search).pack(side="left", fill="x", expand=True)
+        self.track_search.trace_add("write", lambda *_: self._refresh_tracks())
+        body = ttk.Frame(page, style="App.TFrame")
+        body.pack(fill="both", expand=True, pady=8)
+        left = ttk.Frame(body, style="App.TFrame")
+        left.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        ttk.Label(left, text="STOCK TRACK SLOTS", style="Section.TLabel").pack(anchor="w")
+        self.track_slots = ttk.Treeview(left, columns=("replacement",), show="tree headings", selectmode="browse")
+        self.track_slots.heading("#0", text="Cup / track")
+        self.track_slots.heading("replacement", text="Active replacement")
+        self.track_slots.column("#0", width=220)
+        self.track_slots.column("replacement", width=160)
+        slot_scroll = ttk.Scrollbar(left, orient="vertical", command=self.track_slots.yview)
+        slot_scroll.pack(side="right", fill="y")
+        self.track_slots.configure(yscrollcommand=slot_scroll.set)
+        self.track_slots.pack(side="left", fill="both", expand=True)
+        right = ttk.Frame(body, style="App.TFrame")
+        right.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        ttk.Label(right, text="SAVED TRACKS", style="Section.TLabel").pack(anchor="w")
+        self.saved_tracks = ttk.Treeview(right, columns=("state",), show="tree headings", selectmode="browse")
+        self.saved_tracks.heading("#0", text="Track")
+        self.saved_tracks.heading("state", text="Status")
+        self.saved_tracks.column("#0", width=200)
+        self.saved_tracks.column("state", width=150)
+        saved_scroll = ttk.Scrollbar(right, orient="vertical", command=self.saved_tracks.yview)
+        saved_scroll.pack(side="right", fill="y")
+        self.saved_tracks.configure(yscrollcommand=saved_scroll.set)
+        self.saved_tracks.pack(side="left", fill="both", expand=True)
+        actions = ttk.Frame(page, style="App.TFrame")
+        actions.pack(side="bottom", fill="x", before=body)
+        ttk.Button(actions, text="ACTIVATE FOR SLOT", style="Primary.TButton",
+                   command=self._activate_track).pack(side="left")
+        ttk.Button(actions, text="DEACTIVATE", style="Secondary.TButton",
+                   command=self._deactivate_track).pack(side="left", padx=8)
+        ttk.Button(actions, text="EDIT TAGS", style="Secondary.TButton",
+                   command=self._edit_track_tags).pack(side="left")
+        ttk.Button(actions, text="REMOVE SAVED TRACK", style="Secondary.TButton",
+                   command=self._remove_track).pack(side="right")
+        ttk.Label(page, text="Course compatibility varies. Without a separate _d file the main course is used "
+                  "for split-screen; test before playing.", style="Muted.TLabel", wraplength=950).pack(
+                      side="bottom", anchor="w", pady=6, before=body)
+
+    def _refresh_tracks(self) -> None:
+        try:
+            items = self.track_library.all()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Saved tracks", str(err), parent=self)
+            return
+        selected_slot = self.track_slots.selection()
+        selected_track = self.saved_tracks.selection()
+        self.track_slots.delete(*self.track_slots.get_children())
+        active = {item.slot: item for item in items if item.enabled}
+        for i, (cup, name, _) in enumerate(tracks.COURSES):
+            self.track_slots.insert("", "end", iid=str(i), text=f"{cup} - {name}",
+                                    values=(active[i].name if i in active else "Stock",))
+        self.saved_tracks.delete(*self.saved_tracks.get_children())
+        query = self.track_search.get()
+        for item in items:
+            if not tracks.matches_search(f"{item.name} {item.author} {item.tags} {item.source}", query):
+                continue
+            state = ("Active: " if item.enabled else "Inactive: ") + tracks.COURSES[item.slot][1] if item.slot is not None else "Unassigned"
+            self.saved_tracks.insert("", "end", iid=item.id, text=item.name, values=(state,))
+        if selected_slot and self.track_slots.exists(selected_slot[0]):
+            self.track_slots.selection_set(selected_slot[0])
+        if selected_track and self.saved_tracks.exists(selected_track[0]):
+            self.saved_tracks.selection_set(selected_track[0])
+
+    def _selected_saved_track(self):
+        selection = self.saved_tracks.selection()
+        if not selection:
+            messagebox.showinfo("Choose a track", "Select a saved track first.", parent=self)
+            return None, None
+        items = self.track_library.all()
+        return items, next(item for item in items if item.id == selection[0])
+
+    def _activate_track(self) -> None:
+        try:
+            items, item = self._selected_saved_track()
+            if item is None:
+                return
+            selected = self.track_slots.selection()
+            if not selected:
+                messagebox.showinfo("Choose a slot", "Select a stock track slot first.", parent=self)
+                return
+            slot = int(selected[0])
+            if item.enabled and item.slot != slot:
+                messagebox.showwarning("Track already active",
+                    "Deactivate this track before assigning it to a different slot.", parent=self)
+                return
+            if any(other.enabled and other.slot == slot and other.id != item.id for other in items):
+                messagebox.showwarning("Slot already in use",
+                    "Two tracks cannot replace the same slot. Choose a different slot or deactivate the current track first.",
+                    parent=self)
+                return
+            if not item.multiplayer_digest and not messagebox.askyesno(
+                "No split-screen file", "This track has no separate _d file. Its main file will also be used "
+                "for split-screen and may not work correctly. Activate it anyway?", parent=self
+            ):
+                return
+            item.slot, item.enabled = slot, True
+            self.track_library.put(item)
+            self._refresh_tracks()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Activate track", str(err), parent=self)
+
+    def _deactivate_track(self) -> None:
+        try:
+            items, item = self._selected_saved_track()
+            if item is not None:
+                item.enabled = False
+                self.track_library.put(item)
+                self._refresh_tracks()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Deactivate track", str(err), parent=self)
+
+    def _edit_track_tags(self) -> None:
+        try:
+            items, item = self._selected_saved_track()
+            if item is None:
+                return
+            value = simpledialog.askstring("Track tags", "Enter search tags separated by commas:",
+                                           initialvalue=item.tags, parent=self)
+            if value is not None:
+                item.tags = value
+                self.track_library.put(item)
+                self._refresh_tracks()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Track tags", str(err), parent=self)
+
+    def _remove_track(self) -> None:
+        try:
+            items, item = self._selected_saved_track()
+            if item is not None and messagebox.askyesno("Remove track", f"Remove {item.name} from saved tracks?", parent=self):
+                self.track_library.remove(item)
+                self._refresh_tracks()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Remove track", str(err), parent=self)
+
+    def _import_track(self) -> None:
+        path = self._choose_path("track_import", is_file=True, parent=self, title="Choose a track",
+                                 filetypes=[("Track files", "*.szs *.zip"), ("All files", "*.*")])
+        if not path:
+            return
+        def done(item, error):
+            if error:
+                messagebox.showerror("Track import", str(error), parent=self)
+            else:
+                self._refresh_tracks()
+                messagebox.showinfo("Track saved", f"{item.name} is saved. Select a slot to activate it.", parent=self)
+        self._run_in_background(lambda: self.track_library.import_file(Path(path)), done)
 
     def _build_garage_page(self) -> None:
         page = self._new_page("garage")
@@ -1597,6 +1767,13 @@ class GarageApp(tk.Tk):
             name_options, text="Shorten garage vehicle names if needed to fit the game",
             variable=self.fit_garage_names, command=self._save_fit_names,
         ).pack(anchor="w")
+        self.include_tracks = tk.BooleanVar(value=self.settings.include_tracks)
+        ttk.Checkbutton(
+            name_options, text="Include active custom tracks",
+            variable=self.include_tracks, command=self._refresh_install_summary,
+        ).pack(anchor="w")
+        ttk.Label(name_options, text="Turning this off removes previously installed track replacements on the next build.",
+                  style="Muted.TLabel").pack(anchor="w")
 
         self.folders = dolphin.find_folders(
             Path(self.settings.dolphintool).with_name("Dolphin.exe") if self.settings.dolphintool else None
@@ -1723,12 +1900,20 @@ class GarageApp(tk.Tk):
             messagebox.showerror("Garage settings", str(err), parent=self)
 
     def _refresh_install_summary(self) -> None:
+        track_count = 0
+        try:
+            track_count = sum(item.enabled for item in self.track_library.all())
+            track_summary = (f"\n{track_count} active custom track(s) will be installed."
+                             if self.include_tracks.get() else
+                             "\nCustom tracks are off. Building removes previously installed track replacements.")
+        except (OSError, ValueError, TypeError) as err:
+            track_summary = f"\nCould not read saved tracks: {err}"
         if self.build_collection.get() == "onny":
             draft = "\nDevelopment draft will be used." if not OFFICIAL_RELEASE and (self.root_dir / presets.DRAFT_FILE).is_file() else ""
             self.install_summary.config(
                 text="OnnY's Custom Vehicles will replace all 36 stock vehicle slots.\n"
                 "Your saved creations are unchanged and are not included in this build.\n"
-                "Preset names may be shortened to fit your game's language files." + draft
+                "Preset names may be shortened to fit your game's language files." + draft + track_summary
             )
             return
         active = [c for c in self.library.all() if c.enabled]
@@ -1740,11 +1925,13 @@ class GarageApp(tk.Tk):
         else:
             lines = [
                 f"{self.garages.active_name}: no creations are included yet.",
-                "Building will replace the installed mod with an empty one.",
+                ("Building will replace the installed mod with no vehicle changes."
+                 if self.include_tracks.get() and track_count else
+                 "Building will replace the installed mod with an empty one."),
             ]
         if self.garages.fit_names():
             lines.append("Vehicle names may be shortened to fit your game.")
-        self.install_summary.config(text="\n".join(lines))
+        self.install_summary.config(text="\n".join(lines) + track_summary)
 
     def _show_presets(self) -> None:
         try:
@@ -1928,9 +2115,11 @@ class GarageApp(tk.Tk):
         self.settings.install_custom = self.use_custom.get()
         self.settings.output = self.custom_var.get()
         self.settings.build_collection = collection
+        self.settings.include_tracks = self.include_tracks.get()
         self.settings.save(self.root_dir)
 
         game = self.settings.game_id
+        include_tracks = self.include_tracks.get()
         image = Path(self.settings.disc) if self.settings.disc else None
         tool = Path(self.settings.dolphintool) if self.settings.dolphintool else None
         exe = tool.with_name("Dolphin.exe") if tool else None
@@ -1972,7 +2161,9 @@ class GarageApp(tk.Tk):
                         f"The selected game image is {imported_game}, but the imported data is {game}. "
                         "Re-import the game on the Setup page."
                     )
-            result = export.install_mod(self.cache / game, game, build_creations, targets, progress, texture_dir(self.root_dir), cancel)
+            track_files = self.track_library.outputs() if include_tracks else None
+            result = export.install_mod(self.cache / game, game, build_creations, targets, progress,
+                                        texture_dir(self.root_dir), cancel, track_files)
             if play:
                 dolphin.launch_mod(exe, image, game, self.folders.riivolution, self.root_dir / "dolphin-launch.json")
             return result, shortened

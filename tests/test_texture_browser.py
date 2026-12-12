@@ -27,6 +27,19 @@ class Listbox:
 
 
 class TextureBrowserTests(unittest.TestCase):
+    def test_download_opens_creator_link_or_explains_wiki_fallback(self):
+        browser = SimpleNamespace(
+            details={"url": "https://mkwiiki.org/wiki/Texture", "downloads": ["https://example.com/pack.zip"]},
+            _open_url=Mock(),
+        )
+        TextureBrowser._open_download(browser)
+        browser._open_url.assert_called_once_with("https://example.com/pack.zip")
+        browser.details["downloads"] = []
+        with patch("vehiclegarage.texture_browser.messagebox.showinfo") as info:
+            TextureBrowser._open_download(browser)
+        info.assert_called_once()
+        browser._open_url.assert_called_with("https://mkwiiki.org/wiki/Texture")
+
     def test_index_matches_are_combined_and_selection_is_preserved(self):
         title = "Tails Doll (Baby Mario Edit)"
         browser = SimpleNamespace(
@@ -106,6 +119,11 @@ class TextureBrowserWindowTests(unittest.TestCase):
         self.browser.destroy()
         self.root.update()
         self.assertIsNone(self.root.grab_current())
+
+    def test_manual_import_remains_available_without_a_selection(self):
+        self.assertNotIn("disabled", self.browser.import_button.state())
+        self.assertEqual(self.browser.import_button.cget("text"), "IMPORT DOWNLOADED FILE")
+        self.assertFalse(hasattr(self.browser, "direct_button"))
 
     def test_restore_does_not_take_another_dialogs_grab(self):
         self.browser.withdraw()

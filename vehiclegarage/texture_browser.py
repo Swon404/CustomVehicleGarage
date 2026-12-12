@@ -1,8 +1,6 @@
 """A responsive browser for community vehicle textures."""
 
-import tempfile
 import tkinter as tk
-import urllib.parse
 import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -45,6 +43,11 @@ class TextureBrowser(tk.Toplevel):
             top, text=f"Selected vehicle: {VEHICLES[slot].name}. Compatibility is checked when importing.",
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(2, 8))
+        ttk.Label(
+            top, text="1. Select a texture.  2. Open its download page and save the file.  "
+                      "3. Return here and import the downloaded SZS or ZIP.",
+            style="Muted.TLabel", wraplength=850,
+        ).pack(anchor="w", pady=(0, 8))
         search_row = ttk.Frame(top, style="App.TFrame")
         search_row.pack(fill="x")
         ttk.Label(search_row, text="Search", style="App.TLabel").pack(side="left")
@@ -90,15 +93,13 @@ class TextureBrowser(tk.Toplevel):
         links.pack(fill="x")
         self.source_button = ttk.Button(links, text="OPEN WIKI PAGE", style="Secondary.TButton", command=self._open_page)
         self.source_button.pack(side="left")
-        self.download_button = ttk.Button(links, text="OPEN DOWNLOAD", style="Secondary.TButton", command=self._open_download)
+        self.download_button = ttk.Button(links, text="OPEN DOWNLOAD PAGE", style="Secondary.TButton", command=self._open_download)
         self.download_button.pack(side="left", padx=6)
 
         bottom = ttk.Frame(self, style="App.TFrame", padding=(12, 0, 12, 12))
         bottom.pack(fill="x")
-        self.import_button = ttk.Button(bottom, text="IMPORT SZS / ZIP", style="Primary.TButton", command=self._import_file)
+        self.import_button = ttk.Button(bottom, text="IMPORT DOWNLOADED FILE", style="Primary.TButton", command=self._import_file)
         self.import_button.pack(side="left")
-        self.direct_button = ttk.Button(bottom, text="DOWNLOAD & APPLY", style="Secondary.TButton", command=self._direct)
-        self.direct_button.pack(side="left", padx=8)
         ttk.Button(bottom, text="CLOSE", style="Secondary.TButton", command=self.destroy).pack(side="right")
         self.status = ttk.Label(bottom, text="Loading catalogue...", style="Muted.TLabel")
         self.status.pack(side="left", padx=8)
@@ -210,7 +211,6 @@ class TextureBrowser(tk.Toplevel):
         state = ["!disabled"] if enabled else ["disabled"]
         self.source_button.state(state)
         self.download_button.state(state)
-        self.direct_button.state(state)
 
     def _selected(self, _event=None) -> None:
         selection = self.listbox.curselection()
@@ -250,10 +250,7 @@ class TextureBrowser(tk.Toplevel):
             self.author.config(text=f"Creator: {details.get('author') or 'Unknown'}")
             self.source_label.config(text=f"Source: {details['url']}")
             self.source_button.state(["!disabled"])
-            if details.get("downloads"):
-                self.download_button.state(["!disabled"])
-                if textures.is_direct_download(details["downloads"][0]):
-                    self.direct_button.state(["!disabled"])
+            self.download_button.state(["!disabled"])
             if image_data:
                 try:
                     self.image = tk.PhotoImage(master=self, data=image_data)
@@ -264,7 +261,7 @@ class TextureBrowser(tk.Toplevel):
                 self.preview_label.config(image="", text="No preview available")
             self.detail_status.config(
                 text=(f"Preview unavailable: {image_error}" if image_error else
-                      "Download the pack, then import its SZS or ZIP file.")
+                      "Open the download page, save the file, then import it below.")
             )
 
         self.app._run_in_background(work, done)
@@ -278,8 +275,12 @@ class TextureBrowser(tk.Toplevel):
             self._open_url(self.details["url"])
 
     def _open_download(self) -> None:
-        if self.details and self.details["downloads"]:
-            self._open_url(self.details["downloads"][0])
+        if self.details:
+            downloads = self.details.get("downloads", [])
+            if not downloads:
+                messagebox.showinfo("Download", "No direct download link was found. "
+                                    "The wiki page will open so you can look for one.", parent=self)
+            self._open_url(downloads[0] if downloads else self.details["url"])
 
     def _import_file(self) -> None:
         path = self.app._choose_path(
@@ -293,15 +294,12 @@ class TextureBrowser(tk.Toplevel):
     def _import(self, path: Path, name: str, source: str) -> None:
         self.status.config(text="Checking texture files...")
         self.import_button.state(["disabled"])
-        self.direct_button.state(["disabled"])
 
         def done(pack, error):
             if not self._alive():
                 return
             if error:
                 self.import_button.state(["!disabled"])
-                if self.details and self.details.get("downloads") and textures.is_direct_download(self.details["downloads"][0]):
-                    self.direct_button.state(["!disabled"])
                 self.status.config(text="Import failed")
                 messagebox.showerror("Texture import", str(error), parent=self)
                 return
@@ -316,46 +314,3 @@ class TextureBrowser(tk.Toplevel):
 
         author = self.details.get("author", "") if self.details else ""
         self.app._run_in_background(lambda: textures.import_pack(path, self.slot, texture_dir(self.app.root_dir), name, source, author), done)
-
-    def _direct(self) -> None:
-        if not self.details or not self.details["downloads"]:
-            return
-        details = self.details
-        url = details["downloads"][0]
-        filename = Path(urllib.parse.unquote(urllib.parse.urlsplit(url).path)).name
-        if not filename.lower().endswith((".szs", ".zip")):
-            messagebox.showinfo(
-                "Manual download required",
-                "This link is not a direct SZS or ZIP file. Open Download, save the file, then choose Import SZS / ZIP.",
-                parent=self,
-            )
-            return
-        self.status.config(text="Downloading texture...")
-        self.import_button.state(["disabled"])
-        self.direct_button.state(["disabled"])
-
-        def work():
-            data = textures.direct_download(url)
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / filename
-                path.write_bytes(data)
-                return textures.import_pack(path, self.slot, texture_dir(self.app.root_dir), details["title"], details["url"], details.get("author", ""))
-
-        def done(pack, error):
-            if not self._alive():
-                return
-            if error:
-                self.import_button.state(["!disabled"])
-                if self.details and self.details.get("downloads") and textures.is_direct_download(self.details["downloads"][0]):
-                    self.direct_button.state(["!disabled"])
-                self.status.config(text="Download failed")
-                messagebox.showerror("Texture download", f"{error}\n\nTry Open Download and import the saved file.", parent=self)
-                return
-            self.apply(pack)
-            messagebox.showinfo(
-                "Texture ready", f"Added {len(pack.files)} race archive(s). Save the vehicle, then Build & Install.",
-                parent=self,
-            )
-            self.destroy()
-
-        self.app._run_in_background(work, done)

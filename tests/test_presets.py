@@ -232,6 +232,7 @@ class PresetTests(unittest.TestCase):
     def test_selecting_examples_does_not_read_or_modify_garage(self):
         app = SimpleNamespace(
             build_collection=Mock(get=Mock(return_value="onny")), library=Mock(),
+            track_library=Mock(all=Mock(return_value=[])), include_tracks=Mock(get=Mock(return_value=False)),
             install_summary=Mock(), root_dir=Path("unused"),
         )
         GarageApp._refresh_install_summary(app)
@@ -242,6 +243,7 @@ class PresetTests(unittest.TestCase):
     def test_empty_garage_summary_explains_installed_mod_will_be_replaced(self):
         app = SimpleNamespace(
             build_collection=Mock(get=Mock(return_value="garage")),
+            track_library=Mock(all=Mock(return_value=[])), include_tracks=Mock(get=Mock(return_value=False)),
             library=Mock(all=Mock(return_value=[Creation("Excluded", enabled=False)])),
             garages=SimpleNamespace(active_name="My Garage", fit_names=lambda: True),
             install_summary=Mock(),
@@ -255,6 +257,7 @@ class PresetTests(unittest.TestCase):
             settings = SimpleNamespace(game_id="RMCJ01", disc="", dolphintool="", save=Mock())
             app = SimpleNamespace(
                 _require_stock=lambda: True, build_collection=Mock(get=Mock(return_value="onny")),
+                include_tracks=Mock(get=Mock(return_value=False)),
                 library=Mock(), _install_targets=lambda: [root / "out"],
                 settings=settings, use_riivolution=Mock(get=Mock(return_value=False)),
                 use_sd_sync=Mock(get=Mock(return_value=False)), use_custom=Mock(get=Mock(return_value=True)),
@@ -283,6 +286,7 @@ class PresetTests(unittest.TestCase):
             settings = SimpleNamespace(game_id="RMCJ01", disc="", dolphintool="", save=Mock())
             app = SimpleNamespace(
                 _require_stock=lambda: True, build_collection=Mock(get=Mock(return_value="onny")),
+                include_tracks=Mock(get=Mock(return_value=False)),
                 library=Mock(), _install_targets=lambda: [root / "out"],
                 settings=settings, use_riivolution=Mock(get=Mock(return_value=False)),
                 use_sd_sync=Mock(get=Mock(return_value=False)), use_custom=Mock(get=Mock(return_value=True)),

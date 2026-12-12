@@ -2,6 +2,8 @@
 
 Design your own Mario Kart Wii vehicles on the PC and install them as a Riivolution mod. Creations replace the game's 36 stock vehicles, so you choose which stock vehicle each one takes over.
 
+Custom Vehicle Garage was the idea and design of OnnY, age 9. He created it with his dad, Swon404, a software engineer with more than 30 years of experience, using AI to help build the app.
+
 ## Getting started
 
 1. Run `CustomVehicleGarage.exe` (or `python -m vehiclegarage` from the source folder).
@@ -52,9 +54,17 @@ To incorporate an approved export into a future build, replace `vehiclegarage/as
 
 The texture browser searches the [Custom Mario Kart vehicle texture category](https://mkwiiki.org/wiki/Category:Vehicle/Texture). Select a result to see its creator, source link and preview if available. The list and previews are cached locally; **Refresh** updates the list. "Match vehicle name" is enabled by default and searches titles, page content and the wiki's separate list of supported vehicles, including multi-vehicle entries. It suggests possible matches, not a compatibility guarantee; turn it off to browse everything.
 
-Use **Download & Apply** for supported direct SZS/ZIP links. For other hosts, choose **Open Download**, save the creator's file, then choose **Import SZS / ZIP**. The first import opens Downloads; each file or folder picker remembers its own last location. Extract other archive formats yourself first. You can also import an SZS or ZIP without selecting a catalogue entry. The app checks archive structure and documented vehicle and character filenames; it cannot verify that a creator's file contents actually match the filename. Only race archives for the selected vehicle are installed; menu images and unrelated files in the download are not. Packs may affect only certain characters or multiplayer modes and can also change the included character model. Missing variants retain their original appearance.
+Select a texture, choose **Open Download Page**, and save the creator's file in your browser. Return to the app and choose **Import Downloaded File**. If no download link is found, the wiki page opens instead. The first import opens Downloads; each file or folder picker remembers its own last location. Extract other archive formats yourself first. You can also import an SZS or ZIP without selecting a catalogue entry. The app checks archive structure and documented vehicle and character filenames; it cannot verify that a creator's file contents actually match the filename. Only race archives for the selected vehicle are installed; menu images and unrelated files in the download are not. Packs may affect only certain characters or multiplayer modes and can also change the included character model. Missing variants retain their original appearance.
 
 Save the vehicle after importing, then build the mod. Imported files are kept in the app's local `textures` folder, independently of the disposable catalogue/preview cache. Community content is downloaded from its creator, not bundled with the app; check its terms and credit the creator. This feature still needs in-game testing.
+
+## Custom tracks
+
+Open **My Tracks** to see the 32 standard race slots and your saved tracks. **Browse Tracks** searches the Custom Mario Kart Wiiki's custom, retro, edit and texture track categories. Search names, tags and wiki page content; category tags and search results depend on the wiki, and content searches return up to 500 matches. Select a track, choose **Open Download Page**, save the file, then return and choose **Import Downloaded File**. If no download link is found, the wiki page opens instead. You can also import without browsing. Choose a saved track and a stock slot, then **Activate for Slot**. Only one track can be active per slot: deactivate the existing track first. Search saved tracks by name, creator or tags; **Edit Tags** adds your own search terms.
+
+An SZS must contain `course.kmp`, `course.kcl` and `course_model.brres`. ZIPs must contain exactly one main SZS and, optionally, a matching `_d` SZS in the same folder; extract the desired track first if the pack contains several. For a standalone SZS, a matching `_d` file beside it is imported if present. If not, the main archive is used for split-screen after confirmation, but it may not work correctly. WBZ and other formats are not supported. Imported archives are stored separately from the catalogue cache. Check the creator's terms and credit them; game data and community tracks are not bundled.
+
+On **Build & Install**, **Include active custom tracks** installs them with the selected vehicle collection. It is on by default and your choice is remembered after building; an existing saved choice is preserved. Saving or activating a track alone does not install it. Building with the option off removes track replacements from the previously installed Custom Vehicle Garage mod. The command-line build uses the same setting. Stock menu names, images and music remain unchanged. Some tracks need particular slots, extra files or code, and archive checks cannot establish compatibility. Test in Dolphin or on Wii; this feature has not yet been verified in-game.
 
 ## Updates and releases
 

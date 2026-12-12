@@ -181,6 +181,7 @@ class GarageTests(unittest.TestCase):
             settings = SimpleNamespace(game_id="RMCE01", disc="", dolphintool="", save=Mock())
             app = SimpleNamespace(
                 _require_stock=lambda: True, build_collection=Mock(get=Mock(return_value="garage")),
+                include_tracks=Mock(get=Mock(return_value=False)),
                 fit_garage_names=Mock(get=Mock(return_value=True)),
                 library=SimpleNamespace(all=lambda: [saved, excluded]),
                 _install_targets=lambda: [root / "out"], settings=settings,

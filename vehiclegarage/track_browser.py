@@ -1,0 +1,233 @@
+"""Browse the community track catalogue and import downloaded courses."""
+
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import messagebox, ttk
+
+from vehiclegarage import preview, tracks
+
+
+class TrackBrowser(tk.Toplevel):
+    def __init__(self, app, library: tracks.Library, changed):
+        super().__init__(app)
+        self.app, self.library, self.changed = app, library, changed
+        self.cache = app.root_dir / "track-cache"
+        self.items: dict[str, list[str]] = {}
+        self.visible: list[str] = []
+        self.details = None
+        self.image = None
+        self.content_matches: set[str] = set()
+        self.search_job = None
+        self.search_generation = 0
+        self.title("Browse Tracks")
+        self.transient(app)
+        self.geometry("850x600")
+        self.minsize(760, 500)
+        self.configure(background="#07152d")
+        outer = ttk.Frame(self, style="App.TFrame", padding=12)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="TRACK LIBRARY", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(outer, text="1. Select a track.  2. Open its download page and save the file.  "
+                  "3. Return here and import the downloaded SZS or ZIP.",
+                  style="Muted.TLabel").pack(anchor="w")
+        row = ttk.Frame(outer, style="App.TFrame")
+        row.pack(fill="x", pady=8)
+        ttk.Label(row, text="Search", style="App.TLabel").pack(side="left", padx=(0, 8))
+        self.search = tk.StringVar()
+        ttk.Entry(row, textvariable=self.search).pack(side="left", fill="x", expand=True)
+        self.tag = tk.StringVar(value="All")
+        tag_picker = ttk.Combobox(row, textvariable=self.tag, state="readonly", width=10,
+                                  values=("All", "Custom", "Retro", "Edit", "Texture"))
+        tag_picker.pack(side="left", padx=(8, 0))
+        tag_picker.bind("<<ComboboxSelected>>", lambda _event: self._filter())
+        ttk.Button(row, text="REFRESH", style="Secondary.TButton",
+                   command=lambda: self._load(True)).pack(side="left", padx=8)
+        self.search.trace_add("write", lambda *_: self._schedule_search())
+        body = ttk.Frame(outer, style="App.TFrame")
+        body.pack(fill="both", expand=True)
+        self.listbox = tk.Listbox(
+            body, background="#102444", foreground="#f7f6f8", selectbackground="#755700",
+            selectforeground="#ffffff", highlightthickness=0, borderwidth=0, exportselection=False,
+        )
+        self.listbox.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(body, orient="vertical", command=self.listbox.yview)
+        scroll.pack(side="left", fill="y")
+        self.listbox.configure(yscrollcommand=scroll.set)
+        self.listbox.bind("<<ListboxSelect>>", self._selected)
+        details = ttk.Frame(body, style="Panel.TFrame", padding=12, width=350)
+        details.pack(side="right", fill="y", padx=(8, 0))
+        details.pack_propagate(False)
+        self.info = ttk.Label(details, text="Select a track", style="Panel.TLabel", wraplength=320)
+        self.info.pack(anchor="w", fill="x")
+        self.preview = ttk.Label(details, text="No preview", style="Panel.TLabel")
+        self.preview.pack(anchor="center", pady=6)
+        ttk.Button(details, text="OPEN WIKI PAGE", style="Secondary.TButton",
+                   command=self._open_page).pack(fill="x", pady=(12, 0))
+        ttk.Button(details, text="OPEN DOWNLOAD PAGE", style="Secondary.TButton",
+                   command=self._open_download).pack(fill="x", pady=(8, 0))
+        ttk.Button(details, text="IMPORT DOWNLOADED FILE", style="Primary.TButton",
+                   command=self._import).pack(fill="x", pady=(8, 0))
+        footer = ttk.Frame(outer, style="App.TFrame")
+        footer.pack(side="bottom", fill="x", pady=(8, 0), before=body)
+        ttk.Button(footer, text="CLOSE", style="Secondary.TButton", command=self.destroy).pack(side="right")
+        self.status = ttk.Label(footer, text="Loading...", style="Muted.TLabel")
+        self.status.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self._load(False)
+
+    def destroy(self):
+        if self.search_job is not None:
+            self.after_cancel(self.search_job)
+            self.search_job = None
+        super().destroy()
+
+    def _load(self, refresh):
+        self.status.config(text="Loading track catalogue...")
+        def done(result, error):
+            if not self.winfo_exists():
+                return
+            if error:
+                self.status.config(text=f"Catalogue unavailable: {error}")
+                return
+            self.items = result
+            self._filter()
+        self.app._run_in_background(lambda: tracks.catalogue(self.cache, refresh), done)
+
+    def _filter(self):
+        selection = self.listbox.curselection()
+        selected_title = self.visible[selection[0]] if selection and selection[0] < len(self.visible) else None
+        query = self.search.get()
+        tag = self.tag.get()
+        self.visible = sorted((name for name, tags in self.items.items()
+                               if (tag == "All" or tag in tags)
+                               and (tracks.matches_search(name + " " + " ".join(tags), query)
+                                    or name in self.content_matches)),
+                              key=str.casefold)
+        self.listbox.delete(0, "end")
+        for name in self.visible:
+            self.listbox.insert("end", name)
+        if selected_title in self.visible:
+            self.listbox.selection_set(self.visible.index(selected_title))
+        else:
+            self.details = None
+            self.image = None
+            self.preview.config(image="", text="No preview")
+            self.info.config(text="Select a track")
+        self.status.config(text=f"{len(self.visible)} tracks. Tags depend on wiki categories.")
+
+    def _schedule_search(self):
+        self.search_generation += 1
+        generation = self.search_generation
+        if self.search_job:
+            self.after_cancel(self.search_job)
+            self.search_job = None
+        self.content_matches.clear()
+        self._filter()
+        query = self.search.get().strip()
+        if not query:
+            return
+        def start():
+            self.search_job = None
+            def done(result, error):
+                if not self.winfo_exists() or generation != self.search_generation:
+                    return
+                if error:
+                    self.status.config(text=f"Wiki content search unavailable: {error}. Showing local matches.")
+                    return
+                self.content_matches = result
+                self._filter()
+            self.app._run_in_background(lambda: tracks.wiki_search(query), done)
+        self.search_job = self.after(500, start)
+
+    def _selected(self, _event=None):
+        selected = self.listbox.curselection()
+        if not selected:
+            return
+        title = self.visible[selected[0]]
+        self.details = None
+        self.image = None
+        self.preview.config(image="", text="Loading preview...")
+        self.info.config(text=f"{title}\nLoading details...")
+        def done(result, error):
+            if not self.winfo_exists() or not self.listbox.curselection():
+                return
+            if self.visible[self.listbox.curselection()[0]] != title:
+                return
+            if error:
+                self.info.config(text=f"{title}\nCould not load details: {error}")
+                return
+            details, image_data, image_error = result
+            self.details = details
+            self.info.config(text=f"{title}\nCreator: {details.get('author') or 'Unknown'}\n"
+                             f"Tags: {', '.join(self.items[title])}\n{details['url']}")
+            if image_data:
+                try:
+                    self.image = tk.PhotoImage(master=self, data=image_data)
+                    factor = max(1, (max(self.image.width(), self.image.height()) + 239) // 240)
+                    self.image = self.image.subsample(factor)
+                    self.preview.config(image=self.image, text="")
+                except tk.TclError as err:
+                    image_error = str(err)
+            if image_error:
+                self.preview.config(image="", text="No preview available")
+                self.status.config(text=f"Preview unavailable: {image_error}")
+            elif not image_data:
+                self.preview.config(image="", text="No preview available")
+        def work():
+            details = tracks.page_details(title, self.cache)
+            image_data = None
+            image_error = None
+            if details.get("preview"):
+                try:
+                    image_data = tracks.preview_bytes(details["preview"], self.cache)
+                    if not image_data.startswith((b"\x89PNG", b"GIF8")):
+                        image_data = preview.decode(image_data)
+                except (OSError, ValueError) as err:
+                    image_error = str(err)
+            return details, image_data, image_error
+        self.app._run_in_background(work, done)
+
+    def _open_page(self):
+        if self.details and not webbrowser.open(self.details["url"]):
+            messagebox.showerror("Browser", "Could not open the wiki page", parent=self)
+
+    def _open_download(self):
+        if not self.details:
+            messagebox.showinfo("Download", "Select a track first.", parent=self)
+            return
+        downloads = self.details.get("downloads", [])
+        if not downloads:
+            messagebox.showinfo("Download", "No direct download link was found. "
+                                "The wiki page will open so you can look for one.", parent=self)
+        if not webbrowser.open(downloads[0] if downloads else self.details["url"]):
+            messagebox.showerror("Browser", "Could not open the download link", parent=self)
+
+    def _import_tags(self, details):
+        tags = list(self.items.get(details["title"], [])) if details else []
+        query = self.search.get().strip()
+        if query and query.casefold() not in {tag.casefold() for tag in tags}:
+            tags.append(query)
+        return ", ".join(tags)
+
+    def _import_path(self, path: Path, details, tags: str):
+        return self.library.import_file(path, details["title"] if details else "",
+                                        details.get("author", "") if details else "",
+                                        details["url"] if details else "", tags)
+
+    def _done(self, result, error):
+        if not self.winfo_exists():
+            return
+        if error:
+            self.status.config(text=f"Import failed: {error}")
+            messagebox.showerror("Track import", str(error), parent=self)
+            return
+        self.changed()
+        self.status.config(text=f"Saved {result.name}. Assign and activate it in My Tracks.")
+
+    def _import(self):
+        path = self.app._choose_path("track_import", is_file=True, parent=self, title="Choose a track",
+                                     filetypes=[("Track files", "*.szs *.zip"), ("All files", "*.*")])
+        if path:
+            details = self.details
+            tags = self._import_tags(details)
+            self.app._run_in_background(lambda: self._import_path(Path(path), details, tags), self._done)
