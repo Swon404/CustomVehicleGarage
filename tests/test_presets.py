@@ -258,6 +258,7 @@ class PresetTests(unittest.TestCase):
             app = SimpleNamespace(
                 _require_stock=lambda: True, build_collection=Mock(get=Mock(return_value="onny")),
                 include_tracks=Mock(get=Mock(return_value=False)),
+                track_library=Mock(), character_library=SimpleNamespace(all=lambda: [], outputs=lambda _: []),
                 library=Mock(), _install_targets=lambda: [root / "out"],
                 settings=settings, use_riivolution=Mock(get=Mock(return_value=False)),
                 use_sd_sync=Mock(get=Mock(return_value=False)), use_custom=Mock(get=Mock(return_value=True)),
@@ -287,6 +288,7 @@ class PresetTests(unittest.TestCase):
             app = SimpleNamespace(
                 _require_stock=lambda: True, build_collection=Mock(get=Mock(return_value="onny")),
                 include_tracks=Mock(get=Mock(return_value=False)),
+                track_library=Mock(), character_library=SimpleNamespace(all=lambda: [], outputs=lambda _: []),
                 library=Mock(), _install_targets=lambda: [root / "out"],
                 settings=settings, use_riivolution=Mock(get=Mock(return_value=False)),
                 use_sd_sync=Mock(get=Mock(return_value=False)), use_custom=Mock(get=Mock(return_value=True)),

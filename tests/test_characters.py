@@ -390,6 +390,7 @@ class CharacterTests(unittest.TestCase):
             library.put(pack)
             app = SimpleNamespace(
                 _require_stock=lambda: True, library=SimpleNamespace(all=lambda: []),
+                track_library=Mock(), character_library=library,
                 _install_targets=lambda: [root / "out"],
                 settings=SimpleNamespace(game_id="RMCE01", disc="", dolphintool="", save=Mock()),
                 use_riivolution=Mock(get=Mock(return_value=False)), use_sd_sync=Mock(get=Mock(return_value=False)),

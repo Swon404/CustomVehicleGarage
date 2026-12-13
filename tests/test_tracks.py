@@ -435,8 +435,9 @@ class TrackTests(unittest.TestCase):
             app = GarageApp(root)
             try:
                 item = app.track_library.import_file(source, "Figure Eight")
-                item.game_name, item.laps, item.slot, item.enabled = "fig8", 1, 0, True
+                item.game_name, item.laps = "fig8", 1
                 app.track_library.put(item)
+                app.track_library.activate(item.id, 0, None)
                 app._refresh_tracks()
                 app.track_slots.selection_set("1")
                 app.saved_tracks.selection_set(item.id)
@@ -448,8 +449,10 @@ class TrackTests(unittest.TestCase):
                 self.assertIn("In-game name: fig8", details)
                 self.assertIn("Active in Luigi Circuit", details)
                 self.assertIn("Laps: 1", details)
-                item.game_name, item.enabled = "", False
+                item = next(entry for entry in app.track_library.all() if entry.id == item.id)
+                item.game_name = ""
                 app.track_library.put(item)
+                app.track_library.restore_stock(0)
                 app._refresh_tracks()
                 self.assertIn("In-game name: (stock name)", app.track_summary.cget("text"))
                 self.assertIn("Not active", app.track_summary.cget("text"))

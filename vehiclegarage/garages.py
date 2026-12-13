@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -152,6 +153,7 @@ class Garages:
         self.root = root
         self.index = root / "garages.json"
         self.folder = root / "garages"
+        self.lock = threading.RLock()
         if not self.index.exists():
             self._initialise()
         self._data = self._read()
@@ -172,13 +174,13 @@ class Garages:
     def _read(self) -> dict:
         data = json.loads(self.index.read_text(encoding="utf-8"))
         if (not isinstance(data, dict) or data.keys() != {"version", "active", "garages"}
-                or type(data["version"]) is not int or data["version"] != 1 or not isinstance(data["garages"], list)
+                or type(data["version"]) is not int or data["version"] not in (1, 2) or not isinstance(data["garages"], list)
                 or not data["garages"]):
             raise ValueError("Invalid garage index.")
         ids, names = set(), set()
         for item in data["garages"]:
             if (not isinstance(item, dict) or not {"id", "name"} <= item.keys()
-                    or not item.keys() <= {"id", "name", "fit_names"}
+                    or not item.keys() <= {"id", "name", "fit_names", "tracks", "characters"}
                     or type(item.get("fit_names", False)) is not bool or not isinstance(item["id"], str)
                     or (item["id"] != "default" and not _ID.fullmatch(item["id"]))):
                 raise ValueError("Invalid garage in index.")
@@ -187,8 +189,26 @@ class Garages:
                 raise ValueError("Duplicate or invalid garage in index.")
             ids.add(item["id"])
             names.add(name.casefold())
+            if data["version"] == 2:
+                for key, limit in (("tracks", 32), ("characters", 24)):
+                    selections = item.get(key)
+                    if (not isinstance(selections, dict)
+                            or any(not isinstance(ident, str) or not _ID.fullmatch(ident)
+                                   or type(slot) is not int or not 0 <= slot < limit
+                                   for ident, slot in selections.items())
+                            or len(set(selections.values())) != len(selections)):
+                        raise ValueError(f"Invalid garage {key} selections.")
         if not isinstance(data["active"], str) or data["active"] not in ids:
             raise ValueError("The active garage is missing from the index.")
+        if data["version"] == 1:
+            from vehiclegarage import characters, tracks
+            track_selection = {item.id: item.slot for item in tracks.Library(self.root).all() if item.enabled}
+            character_selection = {item.id: item.slot for item in characters.Library(self.root).all() if item.enabled}
+            data = {**data, "version": 2, "garages": [
+                {**item, "tracks": track_selection.copy(), "characters": character_selection.copy()}
+                for item in data["garages"]
+            ]}
+            _write_json(self.index, data)
         return data
 
     def _save(self, data: dict) -> None:
@@ -239,7 +259,8 @@ class Garages:
         self.name(garage_id)
         self._save({**self._data, "active": garage_id})
 
-    def create(self, name: str, items: list[Creation] | None = None, *, fit_names: bool = False) -> str:
+    def create(self, name: str, items: list[Creation] | None = None, *, fit_names: bool = False,
+               copy_from: str | None = None) -> str:
         name = self._unique_name(name)
         if type(fit_names) is not bool:
             raise ValueError("The name-fitting setting must be on or off.")
@@ -247,6 +268,8 @@ class Garages:
         if len(items) > MAX_VEHICLES:
             raise ValueError("Too many vehicles in this garage.")
         validated = [_validate_creation(item.to_json()) for item in items]
+        source = self.selections("tracks", copy_from) if copy_from is not None else {}
+        characters = self.selections("characters", copy_from) if copy_from is not None else {}
         self.folder.mkdir(parents=True, exist_ok=True)
         garage_id = uuid.uuid4().hex
         destination = self.folder / garage_id
@@ -258,11 +281,47 @@ class Garages:
                 library.save(replace(item, number=number))
             os.replace(stage, destination)
         try:
-            self._save({**self._data, "garages": [*self._data["garages"], {"id": garage_id, "name": name, "fit_names": fit_names}]})
+            self._save({**self._data, "garages": [*self._data["garages"], {
+                "id": garage_id, "name": name, "fit_names": fit_names, "tracks": source, "characters": characters,
+            }]})
         except BaseException:
             shutil.rmtree(destination)
             raise
         return garage_id
+
+    def selections(self, kind: str, garage_id: str | None = None) -> dict[str, int]:
+        if kind not in ("tracks", "characters"):
+            raise ValueError("Invalid garage selection type.")
+        garage_id = garage_id or self.active_id
+        self.name(garage_id)
+        with self.lock:
+            return next(item[kind].copy() for item in self._data["garages"] if item["id"] == garage_id)
+
+    def set_selection(self, kind: str, garage_id: str, item_id: str, slot: int | None,
+                      expected: str | None = None) -> None:
+        if (kind not in ("tracks", "characters") or not isinstance(item_id, str)
+                or not _ID.fullmatch(item_id) or (slot is not None
+                and (type(slot) is not int or not 0 <= slot < (32 if kind == "tracks" else 24)))):
+            raise ValueError("Invalid garage selection.")
+        with self.lock:
+            selected = self.selections(kind, garage_id)
+            if slot is not None:
+                existing = next((ident for ident, value in selected.items()
+                                 if value == slot and ident != item_id), None)
+                if existing != expected:
+                    raise ValueError("The slot changed while choosing a replacement. Please try again.")
+                if existing:
+                    del selected[existing]
+                selected[item_id] = slot
+            else:
+                selected.pop(item_id, None)
+            entries = [{**item, kind: selected} if item["id"] == garage_id else item
+                       for item in self._data["garages"]]
+            self._save({**self._data, "garages": entries})
+
+    def garages_using(self, kind: str, item_id: str) -> list[str]:
+        with self.lock:
+            return [item["name"] for item in self._data["garages"] if item_id in item[kind]]
 
     def rename(self, garage_id: str, name: str) -> None:
         self.name(garage_id)

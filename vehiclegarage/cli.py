@@ -6,6 +6,7 @@ from pathlib import Path
 
 from vehiclegarage import characters, disc, export, presets, tracks
 from vehiclegarage.garages import Garages
+from vehiclegarage.garage_library import GarageCharacters, GarageTracks
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
 
 
@@ -26,10 +27,10 @@ def build(args: argparse.Namespace) -> int:
         creations, shortened = presets.fit_names(active, cache_dir(root) / settings.game_id, settings.game_id, lambda: None)
         if shortened:
             print("Shortened vehicle names: " + ", ".join(shortened))
-    track_library = tracks.Library(root)
+    track_library = GarageTracks(tracks.Library(root), garages, garages.active_id)
     saved_tracks = track_library.all() if settings.include_tracks else []
     track_files = track_library.outputs(saved_tracks) if settings.include_tracks else None
-    character_library = characters.Library(root)
+    character_library = GarageCharacters(characters.Library(root), garages, garages.active_id)
     saved_characters = character_library.all()
     def report(message: str, _fraction: float) -> None:
         if message.startswith("Shortened character names: "):

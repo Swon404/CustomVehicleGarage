@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from vehiclegarage import bmg, characters, disc, dolphin, export, garages, presets, tracks, updater
 from vehiclegarage.character_browser import CharacterBrowser, import_character_pack
 from vehiclegarage.creations import Creation, slot_conflicts
+from vehiclegarage.garage_library import GarageCharacters, GarageTracks
 from vehiclegarage.kartparam import KartParam
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
 from vehiclegarage.stats import (
@@ -93,8 +94,9 @@ class GarageApp(tk.Tk):
         self.window_positions = WindowGeometry(self.settings, self.root_dir)
         self.garages = garages.Garages(self.root_dir)
         self.library = self.garages.library()
-        self.track_library = tracks.Library(self.root_dir)
-        self.character_library = characters.Library(self.root_dir)
+        self._shared_tracks = tracks.Library(self.root_dir)
+        self._shared_characters = characters.Library(self.root_dir)
+        self._bind_community_libraries()
         self.cache = cache_dir(self.root_dir)
         self.stock: KartParam | None = None
         self.editing: Creation | None = None
@@ -495,7 +497,11 @@ class GarageApp(tk.Tk):
 
     def _build_tracks_page(self) -> None:
         page = self._new_page("tracks")
-        ttk.Label(page, text="MY TRACKS", style="PageTitle.TLabel").pack(anchor="w")
+        title = ttk.Frame(page, style="App.TFrame")
+        title.pack(fill="x")
+        ttk.Label(title, text="MY TRACKS", style="PageTitle.TLabel").pack(side="left")
+        self.track_garage_label = ttk.Label(title, style="Muted.TLabel")
+        self.track_garage_label.pack(side="right")
         ttk.Label(page, text="1. Choose where to put it.  2. Choose a saved track.  3. Activate, then build.",
                   style="Muted.TLabel").pack(anchor="w", pady=(2, 8))
         buttons = ttk.Frame(page, style="App.TFrame")
@@ -574,6 +580,7 @@ class GarageApp(tk.Tk):
                       side="bottom", anchor="w", pady=6, before=body)
 
     def _refresh_tracks(self) -> None:
+        self.track_garage_label.config(text=f"Garage: {self.garages.active_name}")
         try:
             items = self.track_library.all()
         except (OSError, ValueError, TypeError) as err:
@@ -746,7 +753,9 @@ class GarageApp(tk.Tk):
     def _remove_track(self) -> None:
         try:
             items, item = self._selected_saved_track()
-            if item is not None and messagebox.askyesno("Remove track", f"Remove {item.name} from saved tracks?", parent=self):
+            if item is not None and messagebox.askyesno(
+                "Remove track", f"Remove {item.name} from the shared track library for all garages?", parent=self
+            ):
                 self.track_library.remove(item)
                 self._refresh_tracks()
         except (OSError, ValueError, TypeError) as err:
@@ -770,7 +779,11 @@ class GarageApp(tk.Tk):
 
     def _build_characters_page(self) -> None:
         page = self._new_page("characters")
-        ttk.Label(page, text="MY CHARACTERS", style="PageTitle.TLabel").pack(anchor="w")
+        title = ttk.Frame(page, style="App.TFrame")
+        title.pack(fill="x")
+        ttk.Label(title, text="MY CHARACTERS", style="PageTitle.TLabel").pack(side="left")
+        self.character_garage_label = ttk.Label(title, style="Muted.TLabel")
+        self.character_garage_label.pack(side="right")
         ttk.Label(page, text="Select a stock character, then browse or import a compatible character pack.",
                   style="Muted.TLabel").pack(anchor="w", pady=(2, 8))
         buttons = ttk.Frame(page, style="App.TFrame")
@@ -835,6 +848,7 @@ class GarageApp(tk.Tk):
                       side="bottom", anchor="w", pady=6, before=body)
 
     def _refresh_characters(self) -> None:
+        self.character_garage_label.config(text=f"Garage: {self.garages.active_name}")
         try:
             items = self.character_library.all()
         except (OSError, ValueError, TypeError) as err:
@@ -976,7 +990,9 @@ class GarageApp(tk.Tk):
     def _remove_character(self) -> None:
         try:
             item = self._selected_character_pack()
-            if item is not None and messagebox.askyesno("Remove character", f"Remove {item.name}?", parent=self):
+            if item is not None and messagebox.askyesno(
+                "Remove character", f"Remove {item.name} from the shared character library for all garages?", parent=self
+            ):
                 self.character_library.remove(item)
                 self._refresh_characters()
         except (OSError, ValueError, TypeError) as err:
@@ -1155,11 +1171,20 @@ class GarageApp(tk.Tk):
         name = self.garages.active_name
         return "Garage: " + (name if len(name) <= 24 else name[:21] + "...")
 
+    def _bind_community_libraries(self) -> None:
+        self.track_library = GarageTracks(self._shared_tracks, self.garages, self.garages.active_id)
+        self.character_library = GarageCharacters(self._shared_characters, self.garages, self.garages.active_id)
+
     def _activate_garage(self, garage_id: str) -> None:
+        GarageTracks(self._shared_tracks, self.garages, garage_id).all()
+        GarageCharacters(self._shared_characters, self.garages, garage_id).all()
         self.garages.select(garage_id)
         self.library = self.garages.library()
+        self._bind_community_libraries()
         self._refresh_garage_picker()
         self._refresh_garage()
+        self._refresh_tracks()
+        self._refresh_characters()
         if hasattr(self, "install_summary"):
             self.build_collection.set("garage")
             self.fit_garage_names.set(self.garages.fit_names())
@@ -1263,7 +1288,8 @@ class GarageApp(tk.Tk):
                         fit_names = self.garages.fit_names(garage_id)
                     else:
                         raise ValueError("Choose a garage to duplicate.")
-                    new_id = self.garages.create(name, items, fit_names=fit_names)
+                    new_id = self.garages.create(name, items, fit_names=fit_names,
+                                                 copy_from=garage_id if not onny else None)
                     self._activate_garage(new_id)
                     refresh(new_id)
                 run(save)
@@ -1281,8 +1307,11 @@ class GarageApp(tk.Tk):
                     self.garages.delete(garage_id)
                 finally:
                     self.library = self.garages.library()
+                    self._bind_community_libraries()
                     self._refresh_garage()
                     self._refresh_garage_picker()
+                    self._refresh_tracks()
+                    self._refresh_characters()
                     if hasattr(self, "install_summary"):
                         self.fit_garage_names.set(self.garages.fit_names())
                         self._refresh_install_summary()
@@ -1364,7 +1393,10 @@ class GarageApp(tk.Tk):
             self.settings.remember_folder("garage_export", chosen, True, self.root_dir)
         except OSError as err:
             messagebox.showwarning("Remember folder", f"Export succeeded, but its folder could not be saved: {err}", parent=self)
-        messagebox.showinfo("Export complete", "Exported stats and texture references, not texture or game files.", parent=self)
+        detail = "Exported stats and texture references, not texture or game files."
+        if not vehicle:
+            detail += "\nTrack and character selections are not included."
+        messagebox.showinfo("Export complete", detail, parent=self)
 
     def _export_garage(self) -> None:
         self._save_garage_file(self.garages.active_name, self.library.all())
@@ -1396,7 +1428,7 @@ class GarageApp(tk.Tk):
             except (OSError, ValueError) as err:
                 messagebox.showerror("Import failed", str(err), parent=self)
                 return
-            detail = f"Imported {len(items)} vehicle(s) into {name.strip()}."
+            detail = f"Imported {len(items)} vehicle(s) into {name.strip()}.\nTracks and characters start stock."
         else:
             try:
                 _, conflict = self.garages.add_vehicle(items[0])
@@ -2479,6 +2511,8 @@ class GarageApp(tk.Tk):
 
         game = self.settings.game_id
         include_tracks = self.include_tracks.get()
+        track_library = self.track_library
+        character_library = self.character_library
         image = Path(self.settings.disc) if self.settings.disc else None
         tool = Path(self.settings.dolphintool) if self.settings.dolphintool else None
         exe = tool.with_name("Dolphin.exe") if tool else None
@@ -2524,10 +2558,9 @@ class GarageApp(tk.Tk):
                         f"The selected game image is {imported_game}, but the imported data is {game}. "
                         "Re-import the game on the Setup page."
                     )
-            saved_tracks = self.track_library.all() if include_tracks else []
-            track_files = self.track_library.outputs(saved_tracks) if include_tracks else None
+            saved_tracks = track_library.all() if include_tracks else []
+            track_files = track_library.outputs(saved_tracks) if include_tracks else None
             track_names = tracks.active_game_names(saved_tracks)
-            character_library = characters.Library(self.root_dir)
             saved_characters = character_library.all()
             result = export.install_mod(self.cache / game, game, build_creations, targets, progress,
                                         texture_dir(self.root_dir), cancel, track_files, track_names,

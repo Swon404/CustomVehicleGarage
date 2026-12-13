@@ -29,7 +29,7 @@ US, European, Japanese and Korean game regions are supported. Korean users shoul
 3. The stock vehicle's name is filled in for you; change it if you like, adjust the stats and save. Hover over a stat for a description. You can enter exact values outside the slider range, but extreme values may behave unexpectedly.
 4. Include the vehicle in your garage's build. Only one creation can be active for each stock slot.
 
-You can keep separate collections using **Manage Garages**. To try OnnY's 36 custom vehicles, select **OnnY's Custom Vehicles** on the Build & Install page. Use **View Examples** and **Edit Garage Copy** to make your own editable copy.
+You can keep separate setups using **Manage Garages**. Each garage remembers its vehicles and active track and character replacements; imported tracks and character packs, including their in-game names and track lap settings, are shared between garages. New garages start with stock tracks and characters, while duplicating a garage copies its selections. Existing garages retain their previous selections after upgrading. To try OnnY's 36 custom vehicles, select **OnnY's Custom Vehicles** on the Build & Install page; it uses the current garage's tracks and characters. Use **View Examples** and **Edit Garage Copy** to make your own editable copy.
 
 ### 3. Add community creations (optional)
 
@@ -69,7 +69,7 @@ Active characters and, when enabled, active tracks are included with the selecte
 
 ## Saving, sharing and updating
 
-On Windows, your creations and imported game data are stored under `%APPDATA%\CustomVehicleGarage`. Updating the app does not remove them. Garage exports contain stats and texture references, **not** game files or texture archives; re-import missing textures on another PC.
+On Windows, your creations and imported game data are stored under `%APPDATA%\CustomVehicleGarage`. Updating the app does not remove them. Garage exports contain vehicle stats and texture references only, **not** track or character selections, game files or texture archives; re-import missing textures on another PC. To remove an imported track or character, first restore stock in every garage using it.
 
 The app remembers the size and position of its windows and input prompts. If a monitor is disconnected, it moves saved windows back onto an available screen. File pickers and message boxes are controlled by your operating system.
 

@@ -178,6 +178,7 @@ class DolphinFolderTests(unittest.TestCase):
                 build_collection=Mock(get=Mock(return_value="garage")),
                 fit_garage_names=Mock(get=Mock(return_value=False)),
                 include_tracks=Mock(get=Mock(return_value=True)),
+                character_library=SimpleNamespace(all=lambda: [], outputs=lambda _: []),
                 track_library=SimpleNamespace(
                     all=lambda: [SimpleNamespace(enabled=True, slot=2, game_name="New track", laps=None)],
                     outputs=lambda items: [("Race/Course/kinoko_course.szs", b"track")],
@@ -210,6 +211,7 @@ class DolphinFolderTests(unittest.TestCase):
                 build_collection=Mock(get=Mock(return_value="garage")),
                 fit_garage_names=Mock(get=Mock(return_value=False)),
                 include_tracks=Mock(get=Mock(return_value=False)),
+                track_library=Mock(), character_library=SimpleNamespace(all=lambda: [], outputs=lambda _: []),
             )
             def run(work, done):
                 try:

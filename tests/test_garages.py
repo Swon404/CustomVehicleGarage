@@ -9,14 +9,80 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests import destroy_tk_app
-from vehiclegarage import cli, garages, presets
+from vehiclegarage import characters, cli, garages, presets, tracks
 from vehiclegarage.app import GarageApp
 from vehiclegarage.creations import Creation, Library
+from vehiclegarage.garage_library import GarageCharacters, GarageTracks
 from vehiclegarage.settings import Settings
 from vehiclegarage.textures import TexturePack
 
 
 class GarageTests(unittest.TestCase):
+    def test_existing_selections_migrate_for_all_garages_and_remain_independent(self):
+        from tests.test_characters import character_archive
+        from tests.test_tracks import course
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            course_file = root / "course.szs"
+            character_file = root / "mdf_kart-mr.szs"
+            course_file.write_bytes(course())
+            character_file.write_bytes(character_archive())
+            shared_tracks = tracks.Library(root)
+            shared_characters = characters.Library(root)
+            track = shared_tracks.import_file(course_file, "Track")
+            track.slot, track.enabled = 2, True
+            shared_tracks.put(track)
+            character = shared_characters.import_file(character_file, 0, "Character")
+            character.enabled = True
+            shared_characters.put(character)
+            other = "a" * 32
+            (root / "garages.json").write_text(json.dumps({
+                "version": 1, "active": other, "garages": [
+                    {"id": "default", "name": "First"}, {"id": other, "name": "Second"},
+                ],
+            }), encoding="utf-8")
+            store = garages.Garages(root)
+            for garage_id in ("default", other):
+                self.assertEqual(store.selections("tracks", garage_id), {track.id: 2})
+                self.assertEqual(store.selections("characters", garage_id), {character.id: 0})
+            selected_tracks = GarageTracks(shared_tracks, store, other)
+            selected_characters = GarageCharacters(shared_characters, store, other)
+            self.assertTrue(selected_tracks.restore_stock(2))
+            self.assertTrue(selected_characters.restore_stock(0))
+            self.assertTrue(GarageTracks(shared_tracks, store, "default").all()[0].enabled)
+            self.assertTrue(GarageCharacters(shared_characters, store, "default").all()[0].enabled)
+            self.assertFalse(selected_tracks.all()[0].enabled)
+            self.assertFalse(selected_characters.all()[0].enabled)
+            self.assertEqual(len(selected_tracks.all()), 1)
+            self.assertEqual(len(selected_characters.all()), 1)
+            with self.assertRaisesRegex(ValueError, "First"):
+                selected_tracks.remove(track)
+            with self.assertRaisesRegex(ValueError, "First"):
+                selected_characters.remove(character)
+            copied = store.create("Copy", copy_from="default")
+            blank = store.create("Blank")
+            reopened = garages.Garages(root)
+            self.assertEqual(reopened.selections("tracks", copied), {track.id: 2})
+            self.assertEqual(reopened.selections("characters", copied), {character.id: 0})
+            self.assertEqual(reopened.selections("tracks", blank), {})
+            self.assertEqual(reopened.selections("characters", blank), {})
+            self.assertEqual(reopened.selections("tracks", other), {})
+            self.assertEqual(json.loads((root / "garages.json").read_text(encoding="utf-8"))["version"], 2)
+
+    def test_selection_replacement_is_atomic_and_rejects_stale_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = garages.Garages(Path(tmp))
+            first, second = "a" * 32, "b" * 32
+            store.set_selection("tracks", "default", first, 0)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                store.set_selection("tracks", "default", second, 0)
+            with patch.object(store, "_save", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    store.set_selection("tracks", "default", second, 0, first)
+            self.assertEqual(store.selections("tracks"), {first: 0})
+            self.assertEqual(garages.Garages(Path(tmp)).selections("tracks"), {first: 0})
+
     def test_existing_garage_is_preserved_and_backed_up_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -144,6 +210,37 @@ class GarageTests(unittest.TestCase):
                 self.assertEqual(cli.build(args), 0)
             self.assertEqual([item.name for item in build.call_args.args[2]], ["Selected"])
 
+    def test_cli_build_uses_active_garage_track_and_character_selections(self):
+        from tests.test_characters import character_archive
+        from tests.test_tracks import course
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            course_file = root / "course.szs"
+            character_file = root / "mdf_kart-mr.szs"
+            course_file.write_bytes(course())
+            character_file.write_bytes(character_archive())
+            store = garages.Garages(root)
+            track_library = GarageTracks(tracks.Library(root), store, "default")
+            character_library = GarageCharacters(characters.Library(root), store, "default")
+            track = track_library.import_file(course_file, "Track")
+            character = character_library.import_file(character_file, 0, "Character")
+            track_library.activate(track.id, 0, None)
+            character_library.activate(character.id, 0, None)
+            other = store.create("Other")
+            Settings(game_id="RMCE01").save(root)
+            args = argparse.Namespace(data=str(root), disc=None, dolphintool=None, out=str(root / "out"))
+            with patch("vehiclegarage.cli.export.build_mod", return_value=root / "out") as build:
+                self.assertEqual(cli.build(args), 0)
+                self.assertEqual(build.call_args.kwargs["track_names"], {0: "Track"})
+                self.assertEqual(build.call_args.kwargs["character_names"], {0: "Character"})
+                store.select(other)
+                self.assertEqual(cli.build(args), 0)
+                self.assertEqual(build.call_args.kwargs["track_names"], {})
+                self.assertEqual(build.call_args.kwargs["character_names"], {})
+                self.assertEqual(build.call_args.kwargs["track_files"], [])
+                self.assertEqual(build.call_args.kwargs["character_files"], [])
+
     def test_cli_fits_names_for_preset_garage(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -182,6 +279,7 @@ class GarageTests(unittest.TestCase):
             app = SimpleNamespace(
                 _require_stock=lambda: True, build_collection=Mock(get=Mock(return_value="garage")),
                 include_tracks=Mock(get=Mock(return_value=False)),
+                track_library=Mock(), character_library=SimpleNamespace(all=lambda: [], outputs=lambda _: []),
                 fit_garage_names=Mock(get=Mock(return_value=True)),
                 library=SimpleNamespace(all=lambda: [saved, excluded]),
                 _install_targets=lambda: [root / "out"], settings=settings,
@@ -201,6 +299,42 @@ class GarageTests(unittest.TestCase):
 
 
 class GarageUiTests(unittest.TestCase):
+    def test_switch_garages_updates_track_and_character_slots(self):
+        from tests.test_characters import character_archive
+        from tests.test_tracks import course
+
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"):
+            root = Path(tmp)
+            course_file = root / "course.szs"
+            character_file = root / "mdf_kart-mr.szs"
+            course_file.write_bytes(course())
+            character_file.write_bytes(character_archive())
+            app = GarageApp(root)
+            try:
+                track = app.track_library.import_file(course_file, "Track")
+                character = app.character_library.import_file(character_file, 0, "Character")
+                app.track_library.activate(track.id, 0, None)
+                app.character_library.activate(character.id, 0, None)
+                other = app.garages.create("Other")
+                app._activate_garage(other)
+                self.assertEqual(app.track_slots.item("0", "values")[0], "Stock")
+                self.assertEqual(app.character_slots.item("0", "values")[0], "Stock")
+                self.assertEqual(app.track_garage_label.cget("text"), "Garage: Other")
+                self.assertEqual(app.character_garage_label.cget("text"), "Garage: Other")
+                self.assertEqual(len(app.track_library.all()), 1)
+                self.assertEqual(len(app.character_library.all()), 1)
+                app._activate_garage("default")
+                self.assertEqual(app.track_slots.item("0", "values")[0], "Track")
+                self.assertEqual(app.character_slots.item("0", "values")[0], "Character")
+            finally:
+                destroy_tk_app(app)
+
     def test_switch_copy_export_and_import_through_app(self):
         try:
             probe = tk.Tk()
