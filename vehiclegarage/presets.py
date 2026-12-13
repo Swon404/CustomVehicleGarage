@@ -144,15 +144,7 @@ def fit_names(items: list[Creation], cache_game: Path, game_id: str, check) -> t
         limit = capacities[item.slot]
         if limit is None or limit < 1:
             raise ValueError(f"No name space is available for {VEHICLES[item.slot].name}.")
-        units = 0
-        end = 0
-        for char in item.name:
-            count = len(char.encode("utf-16-be")) // 2
-            if units + count > limit:
-                break
-            units += count
-            end += 1
-        name = item.name[:end].rstrip()
+        name = bmg.fit_name(item.name, limit)
         if not name:
             raise ValueError(f"The preset name for {VEHICLES[item.slot].name} does not fit its available space.")
         if name != item.name:

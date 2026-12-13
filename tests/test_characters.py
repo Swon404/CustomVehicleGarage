@@ -4,6 +4,7 @@ import unittest
 import warnings
 import zipfile
 import queue
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -24,6 +25,39 @@ def character_archive(marker=b"character") -> bytes:
 
 
 class CharacterTests(unittest.TestCase):
+    def test_import_names_and_legacy_records(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "Moonlight_Mario.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("mdf_kart-mr.szs", character_archive())
+            library = characters.Library(root / "data")
+            named = library.import_file(source, 0)
+            wiki = library.import_file(source, 0, "Wiki Character")
+            self.assertEqual((named.name, named.game_name), ("Moonlight Mario", "Moonlight Mario"))
+            self.assertEqual((wiki.name, wiki.game_name), ("Wiki Character", "Wiki Character"))
+            old_record = asdict(named)
+            del old_record["game_name"]
+            self.assertEqual(characters.CharacterPack.from_json(old_record).game_name, "")
+            named.enabled = True
+            self.assertEqual(characters.active_game_names([named, wiki]), {0: "Moonlight Mario"})
+            named.game_name = "Bad\nname"
+            with self.assertRaisesRegex(ValueError, "printable"):
+                library.put(named)
+
+    def test_edit_character_name_and_clear_to_stock(self):
+        pack = characters.CharacterPack("a" * 32, "Saved", 0, {"mdf_kart-mr.szs": "b" * 64},
+                                        game_name="Original")
+        app = SimpleNamespace(_selected_character_pack=lambda: pack, window_positions=Mock(),
+                              character_library=Mock(), _refresh_characters=Mock())
+        with patch("vehiclegarage.app.StringDialog", return_value=SimpleNamespace(result="New name")):
+            GarageApp._edit_character_name(app)
+        self.assertEqual(pack.game_name, "New name")
+        app.character_library.put.assert_called_once_with(pack)
+        with patch("vehiclegarage.app.StringDialog", return_value=SimpleNamespace(result="")):
+            GarageApp._edit_character_name(app)
+        self.assertEqual(pack.game_name, "")
+
     def test_import_only_matching_slots_and_multiplayer_variants(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -238,6 +272,66 @@ class CharacterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 library.outputs()
 
+    def test_replacement_checks_stale_slot_and_preserves_library_on_save_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "mdf_kart-mr.szs"
+            source.write_bytes(character_archive())
+            library = characters.Library(root)
+            first = library.import_file(source, 0, "First")
+            second = library.import_file(source, 0, "Second")
+            library.activate(first.id, 0, None)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                library.activate(second.id, 0, None)
+            with patch.object(library, "save", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    library.activate(second.id, 0, first.id)
+            self.assertEqual([x.name for x in library.all() if x.enabled], ["First"])
+
+    def test_character_ui_replaces_or_restores_selected_slot(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
+                patch("vehiclegarage.app.ConfirmDialog") as confirm, \
+                patch("vehiclegarage.app.messagebox.showinfo") as info:
+            root = Path(temp)
+            source = root / "mdf_kart-mr.szs"
+            source.write_bytes(character_archive())
+            app = GarageApp(root)
+            try:
+                first = app.character_library.import_file(source, 0, "First")
+                second = app.character_library.import_file(source, 0, "Second")
+                app._navigate("characters")
+                app.character_slots.selection_set("0")
+                app.update()
+                app.saved_characters.selection_set(first.id)
+                app._activate_character()
+                app.saved_characters.selection_set(second.id)
+                confirm.return_value.result = False
+                app._activate_character()
+                self.assertEqual([x.name for x in app.character_library.all() if x.enabled], ["First"])
+                confirm.return_value.result = True
+                app._activate_character()
+                self.assertEqual([x.name for x in app.character_library.all() if x.enabled], ["Second"])
+                app._restore_character_slot()
+                self.assertEqual([x for x in app.character_library.all() if x.enabled], [])
+                self.assertEqual(app.character_slots.item("0", "values")[0], "Stock")
+                self.assertEqual(len(app.character_library.all()), 2)
+                app._restore_character_slot()
+                info.assert_called_once()
+                app.geometry("900x640")
+                app.update()
+                heading = app.character_slots.master.master.winfo_children()[0]
+                for widget in heading.winfo_children():
+                    self.assertTrue(widget.winfo_ismapped())
+                    self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
+            finally:
+                destroy_tk_app(app)
+
     def test_build_writes_xml_and_conflicts_preserve_previous_install(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -283,6 +377,7 @@ class CharacterTests(unittest.TestCase):
             with patch("vehiclegarage.cli.export.build_mod", return_value=root / "out") as build:
                 self.assertEqual(cli.build(args), 0)
                 self.assertEqual(build.call_args.kwargs["character_files"], library.outputs())
+                self.assertEqual(build.call_args.kwargs["character_names"], {0: "mdf kart-mr"})
 
     def test_gui_build_includes_active_characters(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -309,6 +404,7 @@ class CharacterTests(unittest.TestCase):
             with patch("vehiclegarage.app.export.install_mod", return_value=[root / "out"]) as install:
                 GarageApp._build_mod(app)
                 self.assertEqual(install.call_args.kwargs["character_files"], library.outputs())
+                self.assertEqual(install.call_args.kwargs["character_names"], {0: "mdf kart-mr"})
 
     def test_character_catalogue_pagination_and_cache(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -381,6 +477,17 @@ class CharacterTests(unittest.TestCase):
                 app._run_in_background = lambda work, done: done(work(), None)
                 app._choose_path = lambda *args, **kwargs: str(source)
                 browser = CharacterBrowser(app, app.character_library, app._refresh_characters, 0)
+                browser.update()
+                credits = next(widget for widget in browser.info.master.master.master.winfo_children()
+                               if any(child.winfo_class() == "TButton"
+                                      and child.cget("text") == "CREATE CHARACTER SKINS"
+                                      for child in widget.winfo_children()))
+                editor = next(child for child in credits.winfo_children()
+                              if child.winfo_class() == "TButton"
+                              and child.cget("text") == "CREATE CHARACTER SKINS")
+                with patch("vehiclegarage.track_browser.webbrowser.open", return_value=True) as open_page:
+                    editor.invoke()
+                open_page.assert_called_once_with("https://github.com/karps-games/mk-skin-studio")
                 browser.listbox.selection_set(0)
                 browser._selected()
                 browser._import()

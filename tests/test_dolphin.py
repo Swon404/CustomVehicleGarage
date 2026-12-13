@@ -179,7 +179,7 @@ class DolphinFolderTests(unittest.TestCase):
                 fit_garage_names=Mock(get=Mock(return_value=False)),
                 include_tracks=Mock(get=Mock(return_value=True)),
                 track_library=SimpleNamespace(
-                    all=lambda: [SimpleNamespace(enabled=True, slot=2, game_name="New track")],
+                    all=lambda: [SimpleNamespace(enabled=True, slot=2, game_name="New track", laps=None)],
                     outputs=lambda items: [("Race/Course/kinoko_course.szs", b"track")],
                 ),
             )

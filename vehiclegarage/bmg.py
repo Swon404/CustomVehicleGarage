@@ -1,5 +1,6 @@
 """Read and replace vehicle-name messages in Mario Kart Wii BMG files."""
 
+import re
 import struct
 from collections.abc import Mapping
 
@@ -28,6 +29,19 @@ def valid_vehicle_name(name: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+def imported_name(title: str, *, filename: bool = False) -> str:
+    name = re.sub(r"[_/\\]+", " ", title).strip() if filename else title.strip()
+    if not valid_vehicle_name(name):
+        raise ValueError("Imported name contains invalid characters; rename it and try again")
+    return name
+
+
+def character_name_message_id(slot: int) -> int:
+    if type(slot) is not int or not 0 <= slot < 24:
+        raise ValueError("Invalid character slot")
+    return 0x2328 + slot
 
 
 def vehicle_name_message_ids(slot: int) -> tuple[int, ...]:
@@ -127,6 +141,35 @@ def vehicle_name_capacities(data: bytes) -> list[int]:
             sizes.append(max(0, (limits[offset] - offset) // 2 - 1))
         capacities.append(min(sizes))
     return capacities
+
+
+def message_name_capacities(data: bytes, message_ids: list[int]) -> dict[int, int]:
+    offsets_by_id, pool_offsets, _pool_start, pool_size = _layout(data)
+    limits = {
+        offset: pool_offsets[index + 1] if index + 1 < len(pool_offsets) else pool_size
+        for index, offset in enumerate(pool_offsets)
+    }
+    capacities = {}
+    for message_id in message_ids:
+        if message_id not in offsets_by_id:
+            raise ValueError(f"BMG does not contain character-name message {message_id}")
+        offset = offsets_by_id[message_id]
+        capacities[message_id] = max(0, (limits[offset] - offset) // 2 - 1)
+    return capacities
+
+
+def fit_name(name: str, limit: int) -> str:
+    if not valid_vehicle_name(name):
+        raise ValueError("Name must contain printable characters encodable in UTF-16")
+    units = 0
+    end = 0
+    for char in name:
+        count = len(char.encode("utf-16-be")) // 2
+        if units + count > limit:
+            break
+        units += count
+        end += 1
+    return name[:end].rstrip()
 
 
 def replace_messages(data: bytes, replacements: Mapping[int, str], label: str = "vehicle") -> bytes:

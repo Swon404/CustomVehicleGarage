@@ -126,6 +126,20 @@ class TextureBrowserWindowTests(unittest.TestCase):
         self.assertEqual(self.browser.import_button.cget("text"), "IMPORT DOWNLOADED FILE")
         self.assertFalse(hasattr(self.browser, "direct_button"))
 
+    def test_catalogue_credit_and_creation_links_open_their_websites(self):
+        top = self.browser.winfo_children()[0]
+        credits = next(widget for widget in top.winfo_children()
+                       if any(child.winfo_class() == "TButton" and child.cget("text") == "OPEN WIIKI"
+                              for child in widget.winfo_children()))
+        self.assertTrue(any("Custom Mario Kart Wiiki" in child.cget("text")
+                            for child in credits.winfo_children() if child.winfo_class() == "TLabel"))
+        with patch("vehiclegarage.texture_browser.webbrowser.open", return_value=True) as open_page:
+            for child in credits.winfo_children():
+                if child.winfo_class() == "TButton":
+                    child.invoke()
+        self.assertEqual([call.args[0] for call in open_page.call_args_list],
+                         ["https://mkwiiki.org", "https://github.com/snailspeed3/RiiStudio"])
+
     def test_restore_does_not_take_another_dialogs_grab(self):
         self.browser.withdraw()
         self.root.update()

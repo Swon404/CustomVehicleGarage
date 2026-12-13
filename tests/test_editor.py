@@ -11,9 +11,71 @@ from vehiclegarage.app import GarageApp, ToolTip
 from vehiclegarage.creations import Creation
 from vehiclegarage.kartparam import KartParam, SECTION_SIZE
 from vehiclegarage.stats import ADVANCED_FIELDS, advanced_slider_range, format_value
+from vehiclegarage.textures import TexturePack
+from vehiclegarage.vehicles import VEHICLES
 
 
 class EditorNameTests(unittest.TestCase):
+    def test_new_vehicle_starts_with_stock_name_and_preserves_edits_when_switching_slots(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"):
+            app = GarageApp(Path(temp))
+            try:
+                app.stock = KartParam.from_bytes((36).to_bytes(4, "big") + bytes(36 * SECTION_SIZE))
+                app._start_editing(None, slot=0)
+                self.assertEqual(app.name_var.get(), VEHICLES[0].name)
+                app._change_stock_vehicle()
+                app._select_vehicle(1)
+                app._continue_vehicle_selection()
+                self.assertEqual(app.name_var.get(), VEHICLES[1].name)
+                app.name_var.set("My Kart")
+                app._change_stock_vehicle()
+                app._select_vehicle(0)
+                app._continue_vehicle_selection()
+                self.assertEqual(app.name_var.get(), "My Kart")
+                app._start_editing(None, slot=0)
+                app.name_var.set(VEHICLES[0].name)
+                app._change_stock_vehicle()
+                app._select_vehicle(1)
+                app._continue_vehicle_selection()
+                self.assertEqual(app.name_var.get(), VEHICLES[0].name)
+                app._start_editing(None, slot=1)
+                app._save_creation()
+                self.assertEqual(app.library.all()[0].name, VEHICLES[1].name)
+            finally:
+                destroy_tk_app(app)
+
+    def test_texture_name_fills_blank_or_asks_before_replacing(self):
+        pack = TexturePack("Custom Kart", 0, {"file": "digest"})
+        app = SimpleNamespace(_current_slot=lambda: 0, name_var=Mock(), _automatic_vehicle_name=False,
+                              _refresh_texture_label=Mock())
+        with patch("vehiclegarage.app.messagebox.askyesno", return_value=False) as confirm:
+            app.name_var.get.return_value = ""
+            GarageApp._apply_texture(app, pack)
+            app.name_var.set.assert_called_once_with("Custom Kart")
+            confirm.assert_not_called()
+            app.name_var.set.reset_mock()
+            app.name_var.get.return_value = VEHICLES[0].name
+            app._automatic_vehicle_name = True
+            GarageApp._apply_texture(app, pack)
+            app.name_var.set.assert_called_once_with("Custom Kart")
+            confirm.assert_not_called()
+            app.name_var.set.reset_mock()
+            app._automatic_vehicle_name = False
+            app.name_var.get.return_value = "My Vehicle"
+            GarageApp._apply_texture(app, pack)
+            confirm.assert_called_once()
+            app.name_var.set.assert_not_called()
+            confirm.return_value = True
+            GarageApp._apply_texture(app, pack)
+            app.name_var.set.assert_called_once_with("Custom Kart")
+            self.assertIs(app.edit_texture, pack)
+
     def test_save_button_enabled_with_slot_even_when_name_empty(self):
         app = SimpleNamespace(
             name_var=Mock(get=Mock(return_value="")),

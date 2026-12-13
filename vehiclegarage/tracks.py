@@ -14,7 +14,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from vehiclegarage import bmg, textures, u8, yaz0
+from vehiclegarage import bmg, kmp, textures, u8, yaz0
 
 COURSES = (
     ("Mushroom Cup", "Luigi Circuit", "beginner_course"),
@@ -163,6 +163,7 @@ class Track:
     slot: int | None = None
     enabled: bool = False
     game_name: str = ""
+    laps: int | None = None
 
     @classmethod
     def from_json(cls, data: dict) -> "Track":
@@ -185,6 +186,8 @@ class Track:
             raise ValueError("Invalid track slot")
         if type(track.enabled) is not bool or (track.enabled and track.slot is None):
             raise ValueError("Invalid track activation")
+        if track.laps is not None and (type(track.laps) is not int or not 1 <= track.laps <= 9):
+            raise ValueError("Lap count must be between 1 and 9")
         return track
 
 
@@ -223,38 +226,39 @@ def _import_files(path: Path) -> list[tuple[str, bytes, bytes | None]]:
             raise ValueError("Multiplayer track archive is too large")
         multiplayer = sibling.read_bytes() if sibling.is_file() else None
         files = [(path.stem, main, multiplayer)]
-    elif path.suffix.lower() == ".zip":
+    elif path.suffix.lower() in (".zip", ".rar"):
+        archive_type = path.suffix[1:].upper()
         try:
-            with zipfile.ZipFile(path) as archive:
+            with textures.open_pack_archive(path) as archive:
                 entries = archive.infolist()
                 if len(entries) > textures.MAX_ENTRIES:
-                    raise ValueError("ZIP contains too many files")
+                    raise ValueError(f"{archive_type} contains too many files")
                 candidates = []
                 seen = set()
                 for entry in entries:
                     parts = PurePosixPath(entry.filename.replace("\\", "/"))
                     if parts.is_absolute() or ".." in parts.parts or ":" in entry.filename:
-                        raise ValueError("ZIP contains an unsafe path")
+                        raise ValueError(f"{archive_type} contains an unsafe path")
                     if not entry.is_dir() and parts.suffix.lower() == ".szs":
                         if entry.file_size > textures.MAX_DOWNLOAD:
                             raise ValueError("Track archive is too large")
                         key = str(parts).casefold()
                         if key in seen:
-                            raise ValueError(f"ZIP contains duplicate track path: {parts}")
+                            raise ValueError(f"{archive_type} contains duplicate track path: {parts}")
                         seen.add(key)
                         candidates.append((parts, entry))
                 if sum(entry.file_size for _, entry in candidates) > textures.MAX_PACK:
-                    raise ValueError("Track archives in ZIP are too large")
+                    raise ValueError(f"Track archives in {archive_type} are too large")
                 mains = [(p, e) for p, e in candidates if not p.stem.lower().endswith("_d")]
                 if not mains:
-                    raise ValueError("ZIP contains no main track SZS")
+                    raise ValueError(f"{archive_type} contains no main track SZS")
                 entries_by_path = {str(p).casefold(): e for p, e in candidates}
                 expected_variants = {
                     str(p.with_name(p.stem + "_d" + p.suffix)).casefold() for p, _ in mains
                 }
                 for p, _ in candidates:
                     if p.stem.lower().endswith("_d") and str(p).casefold() not in expected_variants:
-                        raise ValueError(f"ZIP contains a multiplayer SZS without its main track: {p}")
+                        raise ValueError(f"{archive_type} contains a multiplayer SZS without its main track: {p}")
                 names = [p.stem.casefold() for p, _ in mains]
                 files = []
                 for main_path, main_entry in mains:
@@ -263,9 +267,9 @@ def _import_files(path: Path) -> list[tuple[str, bytes, bytes | None]]:
                     title = str(main_path.with_suffix("")) if names.count(main_path.stem.casefold()) > 1 else main_path.stem
                     files.append((title, archive.read(main_entry), archive.read(variant) if variant else None))
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
-            raise ValueError(f"Cannot read track ZIP: {error}") from error
+            raise ValueError(f"Cannot read track {archive_type}: {error}") from error
     else:
-        raise ValueError("Choose an SZS or ZIP file; extract RAR and other formats first")
+        raise ValueError("Choose an SZS, ZIP or RAR file; extract other formats first")
     for title, main, multiplayer in files:
         _validate_archive(main, title)
         if multiplayer is not None:
@@ -321,6 +325,32 @@ class Library:
                 raise ValueError("This saved track no longer exists")
             self.save([item if existing.id == item.id else existing for existing in items])
 
+    def activate(self, track_id: str, slot: int, expected_replacement: str | None) -> None:
+        with self.lock:
+            items = self.all()
+            item = next((entry for entry in items if entry.id == track_id), None)
+            if item is None:
+                raise ValueError("This saved track no longer exists")
+            if item.enabled and item.slot != slot:
+                raise ValueError("Deactivate this track before assigning it to a different slot.")
+            current = next((entry for entry in items if entry.enabled and entry.slot == slot and entry.id != track_id), None)
+            if (current.id if current else None) != expected_replacement:
+                raise ValueError("The slot changed while choosing a replacement. Please try again.")
+            if current:
+                current.enabled = False
+            item.slot, item.enabled = slot, True
+            self.save(items)
+
+    def restore_stock(self, slot: int) -> bool:
+        with self.lock:
+            items = self.all()
+            current = next((entry for entry in items if entry.enabled and entry.slot == slot), None)
+            if current is None:
+                return False
+            current.enabled = False
+            self.save(items)
+            return True
+
     def remove(self, item: Track) -> None:
         with self.lock:
             items = self.all()
@@ -335,7 +365,17 @@ class Library:
                      *, single: bool = False) -> list[Track]:
         files = _import_files(path)
         if single and len(files) != 1:
-            raise ValueError("This ZIP contains multiple tracks; import it from My Tracks")
+            raise ValueError("This archive contains multiple tracks; import it from My Tracks")
+        titles = []
+        stock_names = {course[2].casefold() for course in COURSES} | {"course"}
+        for title, _, _ in files:
+            if len(files) == 1 and name:
+                display_name = bmg.imported_name(name)
+            else:
+                if len(files) == 1 and path.suffix.lower() in (".zip", ".rar") and title.casefold() in stock_names:
+                    title = path.stem
+                display_name = bmg.imported_name(title, filename=True)
+            titles.append(display_name)
         self.files.mkdir(parents=True, exist_ok=True)
         def store(data: bytes) -> str:
             digest = hashlib.sha256(data).hexdigest()
@@ -344,10 +384,10 @@ class Library:
                 destination.write_bytes(data)
             return digest
         imported = [
-            Track(uuid.uuid4().hex, (name or path.stem) if len(files) == 1 else title, store(main),
+            Track(uuid.uuid4().hex, title, store(main),
                   store(multiplayer) if multiplayer is not None else "",
-                  author if len(files) == 1 else "", source, tags)
-            for title, main, multiplayer in files
+                  author if len(files) == 1 else "", source, tags, game_name=title)
+            for title, (_, main, multiplayer) in zip(titles, files)
         ]
         with self.lock:
             items = self.all()
@@ -356,8 +396,10 @@ class Library:
         return imported
 
     def outputs(self, items: list[Track] | None = None) -> list[tuple[str, bytes]]:
+        items = self.all() if items is None else items
+        patch_laps = needs_lap_patch(items)
         result = []
-        for item in self.all() if items is None else items:
+        for item in items:
             if not item.enabled:
                 continue
             assert item.slot is not None
@@ -370,8 +412,21 @@ class Library:
                 if hashlib.sha256(data).hexdigest() != digest:
                     raise ValueError(f"Track file checksum failed for {item.name}")
                 _validate_archive(data, item.name)
+                if patch_laps:
+                    try:
+                        raw = yaz0.decompress(data)
+                        course_map = u8.read_file(raw, "course.kmp")
+                        patched = kmp.set_laps(course_map, item.laps if item.laps is not None else 3)
+                        if patched != course_map:
+                            data = yaz0.compress(u8.replace_file(raw, "course.kmp", patched))
+                    except (ValueError, KeyError) as err:
+                        raise ValueError(f"{item.name}: cannot set laps: {err}") from err
                 result.append((f"Race/Course/{base}{suffix}.szs", data))
         return result
+
+
+def needs_lap_patch(items: list[Track]) -> bool:
+    return any(item.enabled and item.laps is not None and item.laps != 3 for item in items)
 
 
 def active_game_names(items: list[Track]) -> dict[int, str]:

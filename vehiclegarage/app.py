@@ -24,7 +24,7 @@ from vehiclegarage.track_browser import TrackBrowser
 from vehiclegarage.textures import TexturePack
 from vehiclegarage.vehicles import VEHICLES, WEIGHT_CLASSES
 from vehiclegarage.version import OFFICIAL_RELEASE, VERSION
-from vehiclegarage.window_geometry import StringDialog, WindowGeometry
+from vehiclegarage.window_geometry import ConfirmDialog, StringDialog, WindowGeometry
 
 COLORS = {
     "background": "#07152d",
@@ -101,6 +101,7 @@ class GarageApp(tk.Tk):
         self.selected_slot: int | None = None
         self.edit_texture: TexturePack | None = None
         self._changing_stock_vehicle = False
+        self._automatic_vehicle_name = False
         self._build_cancel: export.BuildCancellation | None = None
         self.events: queue.Queue = queue.Queue()
 
@@ -377,7 +378,7 @@ class GarageApp(tk.Tk):
         self.update_status.pack(side="left")
         tk.Label(
             footer,
-            text="Created by Swon404 and OnnY",
+            text="Created by Swon404 and OnnY  |  Special thanks to Custom Mario Kart Wiiki",
             background=COLORS["footer"],
             foreground="#55545d",
             font=("Segoe UI", 8, "bold"),
@@ -495,23 +496,38 @@ class GarageApp(tk.Tk):
     def _build_tracks_page(self) -> None:
         page = self._new_page("tracks")
         ttk.Label(page, text="MY TRACKS", style="PageTitle.TLabel").pack(anchor="w")
-        ttk.Label(page, text="Choose a stock slot and a saved track, then activate it. Build to install changes.",
+        ttk.Label(page, text="1. Choose where to put it.  2. Choose a saved track.  3. Activate, then build.",
                   style="Muted.TLabel").pack(anchor="w", pady=(2, 8))
         buttons = ttk.Frame(page, style="App.TFrame")
         buttons.pack(fill="x")
         ttk.Button(buttons, text="BROWSE TRACKS", style="Primary.TButton",
                    command=lambda: TrackBrowser(self, self.track_library, self._refresh_tracks)).pack(side="left")
-        ttk.Button(buttons, text="IMPORT SZS / ZIP", style="Secondary.TButton",
+        ttk.Button(buttons, text="IMPORT SZS / ZIP / RAR", style="Secondary.TButton",
                    command=self._import_track).pack(side="left", padx=8)
         ttk.Label(buttons, text="Search saved tracks:", style="App.TLabel").pack(side="left", padx=(12, 4))
         self.track_search = tk.StringVar()
         ttk.Entry(buttons, textvariable=self.track_search).pack(side="left", fill="x", expand=True)
         self.track_search.trace_add("write", lambda *_: self._refresh_tracks())
+        selection = ttk.Frame(page, style="Panel.TFrame", padding=(10, 6))
+        selection.pack(fill="x", pady=(8, 0))
+        selection.columnconfigure(0, weight=1, uniform="track_selection")
+        selection.columnconfigure(1, weight=1, uniform="track_selection")
+        self.track_slot_summary = ttk.Label(selection, text="SLOT: None selected", style="Panel.TLabel",
+                                            wraplength=390, justify="left")
+        self.track_slot_summary.grid(row=0, column=0, sticky="nw", padx=(0, 10))
+        self.track_summary = ttk.Label(selection, text="SAVED TRACK: None selected", style="Panel.TLabel",
+                                       wraplength=390, justify="left")
+        self.track_summary.grid(row=0, column=1, sticky="nw")
+        self._track_items: dict[str, tracks.Track] = {}
         body = ttk.Frame(page, style="App.TFrame")
         body.pack(fill="both", expand=True, pady=8)
         left = ttk.Frame(body, style="App.TFrame")
         left.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        ttk.Label(left, text="STOCK TRACK SLOTS", style="Section.TLabel").pack(anchor="w")
+        slot_heading = ttk.Frame(left, style="App.TFrame")
+        slot_heading.pack(fill="x")
+        ttk.Label(slot_heading, text="1. CHOOSE A STOCK SLOT", style="Section.TLabel").pack(side="left")
+        ttk.Button(slot_heading, text="RESTORE STOCK", style="Secondary.TButton",
+                   command=self._restore_track_slot).pack(side="right")
         self.track_slots = ttk.Treeview(left, columns=("replacement",), show="tree headings", selectmode="browse")
         self.track_slots.heading("#0", text="Cup / track")
         self.track_slots.heading("replacement", text="Active replacement")
@@ -523,16 +539,24 @@ class GarageApp(tk.Tk):
         self.track_slots.pack(side="left", fill="both", expand=True)
         right = ttk.Frame(body, style="App.TFrame")
         right.pack(side="left", fill="both", expand=True, padx=(6, 0))
-        ttk.Label(right, text="SAVED TRACKS", style="Section.TLabel").pack(anchor="w")
-        self.saved_tracks = ttk.Treeview(right, columns=("state",), show="tree headings", selectmode="browse")
+        saved_heading = ttk.Frame(right, style="App.TFrame")
+        saved_heading.pack(fill="x")
+        ttk.Label(saved_heading, text="2. CHOOSE A SAVED TRACK", style="Section.TLabel").pack(side="left")
+        ttk.Button(saved_heading, text="SET LAPS", style="Secondary.TButton",
+                   command=self._edit_track_laps).pack(side="right")
+        self.saved_tracks = ttk.Treeview(right, columns=("state", "laps"), show="tree headings", selectmode="browse")
         self.saved_tracks.heading("#0", text="Track")
         self.saved_tracks.heading("state", text="Status")
+        self.saved_tracks.heading("laps", text="Laps")
         self.saved_tracks.column("#0", width=200)
-        self.saved_tracks.column("state", width=150)
+        self.saved_tracks.column("state", width=130)
+        self.saved_tracks.column("laps", width=55, minwidth=40, anchor="center")
         saved_scroll = ttk.Scrollbar(right, orient="vertical", command=self.saved_tracks.yview)
         saved_scroll.pack(side="right", fill="y")
         self.saved_tracks.configure(yscrollcommand=saved_scroll.set)
         self.saved_tracks.pack(side="left", fill="both", expand=True)
+        self.track_slots.bind("<<TreeviewSelect>>", lambda _event: self._update_track_selection())
+        self.saved_tracks.bind("<<TreeviewSelect>>", lambda _event: self._update_track_selection())
         actions = ttk.Frame(page, style="App.TFrame")
         actions.pack(side="bottom", fill="x", before=body)
         ttk.Button(actions, text="ACTIVATE FOR SLOT", style="Primary.TButton",
@@ -555,6 +579,7 @@ class GarageApp(tk.Tk):
         except (OSError, ValueError, TypeError) as err:
             messagebox.showerror("Saved tracks", str(err), parent=self)
             return
+        self._track_items = {item.id: item for item in items}
         selected_slot = self.track_slots.selection()
         selected_track = self.saved_tracks.selection()
         self.track_slots.delete(*self.track_slots.get_children())
@@ -568,11 +593,36 @@ class GarageApp(tk.Tk):
             if not tracks.matches_search(f"{item.name} {item.author} {item.tags} {item.source}", query):
                 continue
             state = ("Active: " if item.enabled else "Inactive: ") + tracks.COURSES[item.slot][1] if item.slot is not None else "Unassigned"
-            self.saved_tracks.insert("", "end", iid=item.id, text=item.name, values=(state,))
+            self.saved_tracks.insert("", "end", iid=item.id, text=item.name,
+                                     values=(state, item.laps if item.laps is not None else "Default"))
         if selected_slot and self.track_slots.exists(selected_slot[0]):
             self.track_slots.selection_set(selected_slot[0])
         if selected_track and self.saved_tracks.exists(selected_track[0]):
             self.saved_tracks.selection_set(selected_track[0])
+        self._update_track_selection()
+
+    def _update_track_selection(self) -> None:
+        selected_slot = self.track_slots.selection()
+        selected_track = self.saved_tracks.selection()
+        if selected_slot:
+            slot = int(selected_slot[0])
+            cup, name, _ = tracks.COURSES[slot]
+            active = next((item for item in self._track_items.values() if item.enabled and item.slot == slot), None)
+            self.track_slot_summary.config(text=f"SLOT: {cup} - {name}\n"
+                                           f"Currently: {active.name if active else 'Stock track'}")
+        else:
+            self.track_slot_summary.config(text="SLOT: None selected\nChoose a stock track on the left.")
+        item = self._track_items.get(selected_track[0]) if selected_track else None
+        if item:
+            state = (f"Active in {tracks.COURSES[item.slot][1]}" if item.enabled and item.slot is not None
+                     else "Not active")
+            laps = str(item.laps) if item.laps is not None else "Default (3)"
+            self.track_summary.config(text=f"SAVED TRACK: {item.name}\n"
+                                      f"In-game name: {item.game_name or '(stock name)'}\n"
+                                      f"{state} | Laps: {laps}")
+        else:
+            self.track_summary.config(text="SAVED TRACK: None selected\n"
+                                      "Choose a saved track on the right to edit or activate it.")
 
     def _selected_saved_track(self):
         selection = self.saved_tracks.selection()
@@ -596,21 +646,37 @@ class GarageApp(tk.Tk):
                 messagebox.showwarning("Track already active",
                     "Deactivate this track before assigning it to a different slot.", parent=self)
                 return
-            if any(other.enabled and other.slot == slot and other.id != item.id for other in items):
-                messagebox.showwarning("Slot already in use",
-                    "Two tracks cannot replace the same slot. Choose a different slot or deactivate the current track first.",
-                    parent=self)
+            current = next((other for other in items if other.enabled and other.slot == slot and other.id != item.id), None)
+            if current and not ConfirmDialog(
+                self, "Replace active track",
+                f"{tracks.COURSES[slot][1]} currently uses:\n{current.name}\n\n"
+                f"Replace it with:\n{item.name}\n\n"
+                "The current track stays in your saved tracks.",
+                "REPLACE",
+            ).result:
                 return
             if not item.multiplayer_digest and not messagebox.askyesno(
                 "No split-screen file", "This track has no separate _d file. Its main file will also be used "
                 "for split-screen and may not work correctly. Activate it anyway?", parent=self
             ):
                 return
-            item.slot, item.enabled = slot, True
-            self.track_library.put(item)
+            self.track_library.activate(item.id, slot, current.id if current else None)
             self._refresh_tracks()
         except (OSError, ValueError, TypeError) as err:
             messagebox.showerror("Activate track", str(err), parent=self)
+
+    def _restore_track_slot(self) -> None:
+        selected = self.track_slots.selection()
+        if not selected:
+            messagebox.showinfo("Choose a slot", "Select a stock track slot on the left first.", parent=self)
+            return
+        try:
+            if self.track_library.restore_stock(int(selected[0])):
+                self._refresh_tracks()
+            else:
+                messagebox.showinfo("Already stock", "This slot is already using its stock track.", parent=self)
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Restore stock track", str(err), parent=self)
 
     def _deactivate_track(self) -> None:
         try:
@@ -654,6 +720,29 @@ class GarageApp(tk.Tk):
         except (OSError, ValueError, TypeError) as err:
             messagebox.showerror("In-game track name", str(err), parent=self)
 
+    def _edit_track_laps(self) -> None:
+        try:
+            _, item = self._selected_saved_track()
+            if item is None:
+                return
+            value = StringDialog(
+                self, self.window_positions, "track_laps", "Track laps",
+                "Enter 1 to 9 laps, or leave blank for the normal 3 laps.\n"
+                "Custom laps require a compatible game import and may conflict with other mods.\n"
+                "At 9 laps, the in-game counter may display 8.",
+                str(item.laps) if item.laps is not None else "",
+            ).result
+            if value is None:
+                return
+            value = value.strip()
+            if value and (not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 9):
+                raise ValueError("Enter a lap count from 1 to 9, or leave it blank")
+            item.laps = int(value) if value else None
+            self.track_library.put(item)
+            self._refresh_tracks()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Track laps", str(err), parent=self)
+
     def _remove_track(self) -> None:
         try:
             items, item = self._selected_saved_track()
@@ -665,7 +754,7 @@ class GarageApp(tk.Tk):
 
     def _import_track(self) -> None:
         path = self._choose_path("track_import", is_file=True, parent=self, title="Choose a track",
-                                 filetypes=[("Track files", "*.szs *.zip"), ("All files", "*.*")])
+                                 filetypes=[("Track files", "*.szs *.zip *.rar"), ("All files", "*.*")])
         if not path:
             return
         def done(items, error):
@@ -675,7 +764,8 @@ class GarageApp(tk.Tk):
                 self._refresh_tracks()
                 saved = items[0].name if len(items) == 1 else f"{len(items)} tracks"
                 messagebox.showinfo("Tracks saved", f"{saved} {'is' if len(items) == 1 else 'are'} saved. "
-                                    "Select a slot to activate each track.", parent=self)
+                                    "Select a slot to activate each track. The in-game name is set automatically; "
+                                    "edit it if it does not fit.", parent=self)
         self._run_in_background(lambda: self.track_library.import_files(Path(path)), done)
 
     def _build_characters_page(self) -> None:
@@ -687,7 +777,7 @@ class GarageApp(tk.Tk):
         buttons.pack(fill="x")
         ttk.Button(buttons, text="BROWSE CHARACTERS", style="Primary.TButton",
                    command=self._browse_characters).pack(side="left")
-        ttk.Button(buttons, text="IMPORT SZS / ZIP", style="Secondary.TButton",
+        ttk.Button(buttons, text="IMPORT SZS / ZIP / RAR", style="Secondary.TButton",
                    command=self._import_character).pack(side="left", padx=8)
         ttk.Label(buttons, text="Search saved:", style="App.TLabel").pack(side="left", padx=(8, 4))
         self.character_search = tk.StringVar()
@@ -697,7 +787,11 @@ class GarageApp(tk.Tk):
         body.pack(fill="both", expand=True, pady=8)
         left = ttk.Frame(body, style="App.TFrame")
         left.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        ttk.Label(left, text="STOCK CHARACTERS", style="Section.TLabel").pack(anchor="w")
+        slot_heading = ttk.Frame(left, style="App.TFrame")
+        slot_heading.pack(fill="x")
+        ttk.Label(slot_heading, text="STOCK CHARACTERS", style="Section.TLabel").pack(side="left")
+        ttk.Button(slot_heading, text="RESTORE STOCK", style="Secondary.TButton",
+                   command=self._restore_character_slot).pack(side="right")
         slot_list = ttk.Frame(left, style="App.TFrame")
         slot_list.pack(fill="both", expand=True)
         self.character_slots = ttk.Treeview(slot_list, columns=("replacement",), show="tree headings", selectmode="browse")
@@ -711,7 +805,11 @@ class GarageApp(tk.Tk):
         self.character_slots.pack(side="left", fill="both", expand=True)
         right = ttk.Frame(body, style="App.TFrame")
         right.pack(side="left", fill="both", expand=True, padx=(6, 0))
-        ttk.Label(right, text="SAVED CHARACTERS", style="Section.TLabel").pack(anchor="w")
+        saved_heading = ttk.Frame(right, style="App.TFrame")
+        saved_heading.pack(fill="x")
+        ttk.Label(saved_heading, text="SAVED CHARACTERS", style="Section.TLabel").pack(side="left")
+        ttk.Button(saved_heading, text="IN-GAME NAME", style="Secondary.TButton",
+                   command=self._edit_character_name).pack(side="right")
         saved_list = ttk.Frame(right, style="App.TFrame")
         saved_list.pack(fill="both", expand=True)
         self.saved_characters = ttk.Treeview(saved_list, columns=("state",), show="tree headings", selectmode="browse")
@@ -794,12 +892,30 @@ class GarageApp(tk.Tk):
         if slot is not None:
             CharacterBrowser(self, self.character_library, self._refresh_characters, slot)
 
+    def _edit_character_name(self) -> None:
+        try:
+            item = self._selected_character_pack()
+            if item is None:
+                return
+            value = StringDialog(
+                self, self.window_positions, "character_name", "In-game character name",
+                "Name to show in the game when this character is active.\n"
+                "Leave blank to keep the stock name. Long names are shortened when building.",
+                item.game_name,
+            ).result
+            if value is not None:
+                item.game_name = value.strip()
+                self.character_library.put(item)
+                self._refresh_characters()
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("In-game character name", str(err), parent=self)
+
     def _import_character(self) -> None:
         slot = self._character_slot()
         if slot is None:
             return
         path = self._choose_path("character_import", is_file=True, parent=self, title="Choose a character pack",
-                                 filetypes=[("Character files", "*.szs *.zip"), ("All files", "*.*")])
+                                 filetypes=[("Character files", "*.szs *.zip *.rar"), ("All files", "*.*")])
         if not path:
             return
         def done(item, error):
@@ -820,13 +936,32 @@ class GarageApp(tk.Tk):
                 return
             if item.slot != slot:
                 raise ValueError(f"This pack is for {characters.CHARACTERS[item.slot][0]}; select that character.")
-            if any(other.enabled and other.slot == slot and other.id != item.id for other in self.character_library.all()):
-                raise ValueError("This character already has an active pack. Deactivate it first.")
-            item.enabled = True
-            self.character_library.put(item)
+            current = next((other for other in self.character_library.all()
+                            if other.enabled and other.slot == slot and other.id != item.id), None)
+            if current and not ConfirmDialog(
+                self, "Replace active character",
+                f"{characters.CHARACTERS[slot][0]} currently uses:\n{current.name}\n\n"
+                f"Replace it with:\n{item.name}\n\n"
+                "The current pack stays in your saved characters.",
+                "REPLACE",
+            ).result:
+                return
+            self.character_library.activate(item.id, slot, current.id if current else None)
             self._refresh_characters()
         except (OSError, ValueError, TypeError) as err:
             messagebox.showerror("Activate character", str(err), parent=self)
+
+    def _restore_character_slot(self) -> None:
+        slot = self._character_slot()
+        if slot is None:
+            return
+        try:
+            if self.character_library.restore_stock(slot):
+                self._refresh_characters()
+            else:
+                messagebox.showinfo("Already stock", "This character is already using its stock appearance.", parent=self)
+        except (OSError, ValueError, TypeError) as err:
+            messagebox.showerror("Restore stock character", str(err), parent=self)
 
     def _deactivate_character(self) -> None:
         try:
@@ -1555,7 +1690,7 @@ class GarageApp(tk.Tk):
             identity_left, text="Available name space is checked when building; long names may be clipped in-game.",
             style="Panel.TLabel", wraplength=410,
         ).pack(anchor="w", pady=(4, 0))
-        self.name_var.trace_add("write", lambda *_: self._update_name_counter())
+        self.name_var.trace_add("write", self._vehicle_name_edited)
         texture_row = ttk.Frame(identity_left, style="Panel.TFrame")
         texture_row.pack(anchor="w", pady=(8, 0))
         self.browse_texture_button = ttk.Button(texture_row, text="BROWSE TEXTURES", style="Secondary.TButton", command=self._browse_textures)
@@ -1694,6 +1829,10 @@ class GarageApp(tk.Tk):
             if bounds and bounds[3] > 0:
                 self.editor_canvas.yview_moveto(self.advanced_frame.winfo_y() / bounds[3])
 
+    def _vehicle_name_edited(self, *_args) -> None:
+        self._automatic_vehicle_name = False
+        self._update_name_counter()
+
     def _update_name_counter(self) -> None:
         units = len(self.name_var.get().encode("utf-16-be", errors="surrogatepass")) // 2
         self.name_counter.config(text=f"{units} UTF-16 units")
@@ -1717,11 +1856,17 @@ class GarageApp(tk.Tk):
         if slot is not None:
             TextureBrowser(self, slot, self._apply_texture)
 
-    def _apply_texture(self, pack: TexturePack) -> None:
+    def _apply_texture(self, pack: TexturePack, parent=None) -> None:
         if pack.slot != self._current_slot():
             messagebox.showwarning("Vehicle changed", "Choose a texture for the current vehicle.")
             return
         self.edit_texture = pack
+        current_name = self.name_var.get().strip()
+        if not current_name or self._automatic_vehicle_name or (current_name != pack.name and messagebox.askyesno(
+            "Vehicle name", f"Replace the vehicle name '{current_name}' with '{pack.name}'?",
+            parent=parent or self,
+        )):
+            self.name_var.set(pack.name)
         self._refresh_texture_label()
 
     def _clear_texture(self) -> None:
@@ -1850,15 +1995,22 @@ class GarageApp(tk.Tk):
         if slot is None:
             slot = creation.slot if creation else (self.selected_slot if self.selected_slot is not None else 0)
         if self._changing_stock_vehicle:
+            name = self.name_var.get()
+            automatic_name = creation is None and self._automatic_vehicle_name
+            if automatic_name:
+                name = VEHICLES[slot].name
             if self.edit_texture and self.edit_texture.slot != slot:
                 self.edit_texture = None
                 messagebox.showinfo("Texture cleared", "The texture was for the previous vehicle. Choose a compatible texture for this one.")
         else:
+            name = creation.name if creation else VEHICLES[slot].name
+            automatic_name = creation is None
             self.edit_texture = creation.texture if creation and creation.slot == slot else None
         self._changing_stock_vehicle = False
         self.selected_slot = slot
         self._fill_vehicles(select_slot=slot)
-        self.name_var.set(creation.name if creation else "")
+        self.name_var.set(name)
+        self._automatic_vehicle_name = automatic_name
         self._update_name_counter()
         self.number_label.config(text=(
             f"#{creation.number}" if creation and creation.number > 0 else f"#{self.library.next_number()} (new)"
@@ -2039,14 +2191,14 @@ class GarageApp(tk.Tk):
         self.build_button = ttk.Button(
             actions,
             text="BUILD & INSTALL MOD",
-            style="Primary.TButton",
+            style="Secondary.TButton",
             command=self._build_mod,
         )
         self.build_button.pack(side="left")
         self.play_button = ttk.Button(
             actions,
             text="BUILD & PLAY IN DOLPHIN",
-            style="Secondary.TButton",
+            style="Primary.TButton",
             command=lambda: self._build_mod(play=True),
         )
         self.play_button.pack(side="left", padx=(8, 0))
@@ -2346,12 +2498,16 @@ class GarageApp(tk.Tk):
         self.install_status.config(text="Building...")
 
         def progress(message: str, fraction: float) -> None:
+            if message.startswith("Shortened character names: "):
+                shortened_character_names.append(message)
             def update():
                 self.progress.config(value=fraction * 100)
                 self.install_status.config(text=message)
                 if message.startswith("Finishing installation"):
                     self.cancel_build_button.state(["disabled"])
             self.events.put(update)
+
+        shortened_character_names: list[str] = []
 
         def work():
             cancel.check()
@@ -2371,9 +2527,13 @@ class GarageApp(tk.Tk):
             saved_tracks = self.track_library.all() if include_tracks else []
             track_files = self.track_library.outputs(saved_tracks) if include_tracks else None
             track_names = tracks.active_game_names(saved_tracks)
+            character_library = characters.Library(self.root_dir)
+            saved_characters = character_library.all()
             result = export.install_mod(self.cache / game, game, build_creations, targets, progress,
                                         texture_dir(self.root_dir), cancel, track_files, track_names,
-                                        character_files=characters.Library(self.root_dir).outputs())
+                                        character_files=character_library.outputs(saved_characters),
+                                        laps_enabled=tracks.needs_lap_patch(saved_tracks),
+                                        character_names=characters.active_game_names(saved_characters))
             if play:
                 dolphin.launch_mod(exe, image, game, self.folders.riivolution, self.root_dir / "dolphin-launch.json")
             return result, shortened
@@ -2394,6 +2554,8 @@ class GarageApp(tk.Tk):
                 prefix = "Launched Dolphin. Installed into:\n" if play else "Done. Installed into:\n"
                 targets_done, shortened = result
                 names = "\nShortened vehicle names: " + ", ".join(shortened) if shortened else ""
+                if shortened_character_names:
+                    names += "\n" + "\n".join(shortened_character_names)
                 self.install_status.config(text=prefix + "\n".join(str(p) for p in targets_done) + names)
 
         self._run_in_background(work, done)

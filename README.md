@@ -26,20 +26,29 @@ US, European, Japanese and Korean game regions are supported. Korean users shoul
 
 1. In **My Garage**, choose **Create Vehicle**.
 2. Pick the original kart or bike your creation will replace. The game has 36 vehicle slots; the app does not add extra slots.
-3. Give it a name, adjust the stats and save it. Hover over a stat for a description. You can enter exact values outside the slider range, but extreme values may behave unexpectedly.
+3. The stock vehicle's name is filled in for you; change it if you like, adjust the stats and save. Hover over a stat for a description. You can enter exact values outside the slider range, but extreme values may behave unexpectedly.
 4. Include the vehicle in your garage's build. Only one creation can be active for each stock slot.
 
 You can keep separate collections using **Manage Garages**. To try OnnY's 36 custom vehicles, select **OnnY's Custom Vehicles** on the Build & Install page. Use **View Examples** and **Edit Garage Copy** to make your own editable copy.
 
 ### 3. Add community creations (optional)
 
-- **Vehicle textures:** While editing a vehicle, browse or import a compatible SZS or ZIP, then save the vehicle.
-- **Characters:** Open **My Characters**, select a stock character, browse or import a pack, and activate it. The browser's filter is based on the community wiki and can miss compatible packs. Turn it off to browse everything.
-- **Tracks:** Open **My Tracks**, browse or import a track, select a stock course and activate it. You can optionally set an in-game name for the slot.
+- **Vehicle textures:** While editing a vehicle, browse or import a compatible SZS or ZIP, then save the vehicle. The pack's wiki title or filename suggests the vehicle name; you can keep an existing name instead.
+- **Characters:** Open **My Characters**, select a stock character, browse or import a pack, and activate it. Replace an active pack when prompted, or select a character and choose **Restore Stock**. Its wiki title or filename becomes its in-game name; use **In-Game Name** to change it or leave it blank for the stock name. The browser's filter is based on the community wiki and can miss compatible packs. Turn it off to browse everything.
+- **Tracks:** Open **My Tracks**, browse or import a track, select a stock slot on the left and a saved track on the right, then activate it. You can replace an active track when prompted, or select a slot and choose **Restore Stock**. The selection details show the saved track's in-game name, active slot and laps. The in-game name is filled from the wiki title or filename; select the saved track and use **In-Game Name** to change it or leave it blank for the stock name.
 
-For browser downloads, open the creator's download page, save the file, return to the app and choose **Import Downloaded File**. The app confirms when the import finishes. A ZIP containing several tracks imports each main track separately and pairs its matching `_d` multiplayer file when available. If a character ZIP contains alternative versions, choose the folder you want; files directly in that folder and its parent folders are included.
+To change the number of laps for a saved track, select it and choose **Set Laps**.
+Enter 1-9, or leave it blank for the normal three laps. Re-import your game data
+on the Setup page if the build asks for it. Custom laps use a small Riivolution
+patch and can conflict with other mods that change the game's lap-count code.
 
-SZS and ZIP files are supported. Extract RAR and other archive formats first. Check each creator's terms before using or sharing their work.
+For browser downloads, open the creator's download page, save the file, return to the app and choose **Import Downloaded File**. The app confirms when the import finishes. A ZIP or RAR containing several tracks imports each main track separately and pairs its matching `_d` multiplayer file when available. If a character archive contains alternative versions, choose the folder you want; files directly in that folder and its parent folders are included.
+
+SZS and ZIP files are supported. RAR files can be imported using Windows 11's built-in archive decoder when available; otherwise extract them first. Password-protected RAR files and other archive formats must be extracted first. Check each creator's terms before using or sharing their work.
+
+The browsers use the [Custom Mario Kart Wiiki](https://mkwiiki.org/) for their catalogues and previews. Each wiki page identifies its creator and links to available downloads; the downloads may be hosted elsewhere.
+
+To make your own creations, see [MKWii Advanced Editor](https://github.com/WiiListZ/mkwii-advanced-editor) for tracks, [RiiStudio](https://github.com/snailspeed3/RiiStudio) for 3D models and textures, and [MK Skin Studio](https://github.com/karps-games/mk-skin-studio) for character skins. These are separate tools, not included with this app; export compatible files before importing them here.
 
 ### 4. Build and play
 
@@ -54,8 +63,8 @@ Active characters and, when enabled, active tracks are included with the selecte
 - Community packs may cover only some vehicles, characters or multiplayer modes. Missing variants remain unchanged. The app checks filenames and archive structure, but cannot guarantee a pack works in-game.
 - Character imports replace race appearances, not menu portraits or sounds. A character pack may also change a vehicle model. If a character and vehicle texture replace the same file, the build stops and asks you to deactivate one.
 - Track images and music remain unchanged. If a track has no `_d` file, the main track is used for split-screen after confirmation, but may not work correctly.
-- Custom lap counts are not supported. The [Lap & Speed Modifier](https://mkwiiki.org/wiki/Lap_%26_Speed_Modifier), developed by MrBean35000vr with help from Geeh and MrEvil, provides background; this app does not include it.
-- Long vehicle or track names may not fit the game's existing text space. The build reports this; vehicle names can optionally be shortened.
+- Custom lap counts are experimental. One and four laps were tested in Dolphin VS mode on the US game; other counts, regions, modes and Wii consoles need testing. Nine laps may display as eight on the in-game counter. Tracks without a lap override use three laps.
+- Character names are shortened automatically to fit the game's text space; saved names remain unchanged. Long vehicle or track names may stop the build; vehicle names can optionally be shortened.
 - Updated stat bars, community character and texture replacements, track names and some region-specific behaviour still need more in-game testing. There is no live 3D preview or texture menu-icon replacement.
 
 ## Saving, sharing and updating
@@ -86,5 +95,7 @@ The command-line build uses the selected garage and its saved settings. GitHub A
 ## Credits
 
 Created by **Swon404 and OnnY**. Thanks to the [Dolphin](https://dolphin-emu.org/) team, the [Custom Mario Kart Wiiki](https://mkwiiki.org/) community and the individual creators of community content. Their work belongs to them. The executable includes Python and other runtime components with their own [licence notices](https://docs.python.org/3/license.html).
+
+The lap patch is based on [MKWii Advanced Editor](https://github.com/WiiListZ/mkwii-advanced-editor) by WiiListZ ([MIT licence](vehiclegarage/assets/licenses/WiiListZ-MIT.txt)). The [Lap & Speed Modifier](https://mkwiiki.org/wiki/Lap_%26_Speed_Modifier) by MrBean35000vr, Geeh and MrEvil also documents the track lap field; it is not included.
 
 Mario Kart Wii is a Nintendo game. This project is not affiliated with Nintendo.

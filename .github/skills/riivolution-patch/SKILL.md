@@ -34,7 +34,9 @@ Use `ExampleMods/riivolution/FunnyVehiclesUSA.xml` as the template. It is read-o
 
 ## What CustomVehicleGarage generates
 
-`export.riivolution_xml` emits one `<file disc="/<path>" external="/CustomVehicleGarage/<path>" resize="true" create="true"/>` per patched archive (`Race/Common.szs`, the seven `Scene/UI` parameter archives, and localized UI archives when a vehicle name changes). It adds no `<memory>` patches and does not touch `main.dol` or `StaticR.rel`: this mod changes stats and labels in the 36 stock slots. The `<id>` comes from the game ID read off the user's disc (first four characters).
+`export.riivolution_xml` emits one `<file disc="/<path>" external="/CustomVehicleGarage/<path>" resize="true" create="true"/>` per patched archive (`Race/Common.szs`, the seven `Scene/UI` parameter archives, localized UI archives, and selected custom tracks). The `<id>` comes from the game ID read off the user's disc (first four characters). No `<memory>` patches or `main.dol` changes are used.
+
+When a selected track has a non-three-lap override, additional partial `/rel/StaticR.rel` entries use disc-file offsets with `resize="false"` and `create="false"`. `lap_patch.py` validates the region, original function, inlined race checks and relocations before producing the small patch pieces; the original module is never bundled. Without such an override, no module patches are emitted. A region whose inlined checks do not match is rejected rather than patched.
 
 ## SD card layout
 
@@ -51,4 +53,4 @@ Dolphin uses the same layout under `%APPDATA%\Dolphin Emulator\Load\Riivolution\
 - Keep the `<id>` matched to the disc region. Mismatched IDs won't apply.
 - The `RegionPatch.bat` in `ExampleMods` applies `wstrt` to the Japanese build only. Don't reuse it for USA output.
 - Check that every `external=` path exists before reporting a build as complete.
-- In-game behaviour of mods built this way has not been confirmed in Dolphin or on a console. Say so when reporting results, unless it has since been tested.
+- One- and four-lap overrides have been tested in Dolphin VS mode with the US game. Other lap counts, regions, modes and Wii consoles remain unverified.

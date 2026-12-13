@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from vehiclegarage.app import GarageApp
 from vehiclegarage.settings import Settings
-from vehiclegarage.window_geometry import StringDialog, WindowGeometry, fit_geometry
+from vehiclegarage.window_geometry import ConfirmDialog, StringDialog, WindowGeometry, fit_geometry
 
 
 class PickerTests(unittest.TestCase):
@@ -128,6 +128,12 @@ class WindowGeometryTests(unittest.TestCase):
 
                 def complete():
                     dialog = next(child for child in root.winfo_children() if isinstance(child, StringDialog))
+                    self.assertEqual(dialog.cget("background"), "#07152d")
+                    self.assertEqual(dialog.entry.winfo_class(), "TEntry")
+                    buttons = [widget for child in dialog.winfo_children() for widget in child.winfo_children()
+                               if widget.winfo_class() == "TButton"]
+                    self.assertEqual({button.cget("style") for button in buttons},
+                                     {"Primary.TButton", "Secondary.TButton"})
                     dialog.geometry("400x180+100+120")
                     root.update()
                     dialog.entry.delete(0, "end")
@@ -138,6 +144,28 @@ class WindowGeometryTests(unittest.TestCase):
                 dialog = StringDialog(root, positions, "name", "Name", "Name:", "Original")
                 self.assertEqual(dialog.result, "Changed")
                 self.assertEqual(Settings.load(path).window_geometries["name"], [400, 180, 100, 120])
+        finally:
+            root.destroy()
+
+    def test_confirmation_dialog_returns_replace_or_cancel(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        root.withdraw()
+        try:
+            for button_name, expected in (("REPLACE", True), ("CANCEL", None)):
+                def complete():
+                    dialog = next(child for child in root.winfo_children() if isinstance(child, ConfirmDialog))
+                    self.assertEqual(dialog.cget("background"), "#07152d")
+                    buttons = [widget for child in dialog.winfo_children() for widget in child.winfo_children()
+                               if widget.winfo_class() == "TButton"]
+                    self.assertEqual({button.cget("style") for button in buttons},
+                                     {"Primary.TButton", "Secondary.TButton"})
+                    next(button for button in buttons if button.cget("text") == button_name).invoke()
+
+                root.after(100, complete)
+                self.assertEqual(ConfirmDialog(root, "Replace", "Replace this track?", "REPLACE").result, expected)
         finally:
             root.destroy()
 

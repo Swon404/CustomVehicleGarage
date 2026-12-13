@@ -15,7 +15,7 @@ def choose_pack_variant(parent, folders: tuple[str, ...]) -> str | None:
     window.configure(background="#07152d")
     frame = ttk.Frame(window, style="App.TFrame", padding=12)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="This ZIP contains different versions of the same files.\n"
+    ttk.Label(frame, text="This archive contains different versions of the same files.\n"
               "Choose a folder. Files in its parent folders are also included.",
               style="Muted.TLabel", justify="left").pack(anchor="w", pady=(0, 8))
     list_frame = ttk.Frame(frame, style="App.TFrame")
@@ -30,7 +30,7 @@ def choose_pack_variant(parent, folders: tuple[str, ...]) -> str | None:
     horizontal.pack(side="bottom", fill="x")
     listing.pack(side="left", fill="both", expand=True)
     for folder in folders:
-        listing.insert("end", "(ZIP root)" if folder == "." else folder)
+        listing.insert("end", "(archive root)" if folder == "." else folder)
     chosen: list[str] = []
 
     def select():
@@ -80,6 +80,8 @@ class CharacterBrowser(TrackBrowser):
     cache_folder = "character-cache"
     window_key = "character_browser"
     tag_values = ("All", "Custom", "Edit", "Import", "Model Swap", "Retro", "Texture")
+    editor_label = "CREATE CHARACTER SKINS"
+    editor_url = "https://github.com/karps-games/mk-skin-studio"
 
     def __init__(self, app, library: characters.Library, changed, slot: int):
         self.slot = slot

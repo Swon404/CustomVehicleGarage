@@ -48,6 +48,14 @@ class TextureBrowser(tk.Toplevel):
                       "3. Return here and import the downloaded SZS or ZIP.",
             style="Muted.TLabel", wraplength=850,
         ).pack(anchor="w", pady=(0, 8))
+        credits = ttk.Frame(top, style="App.TFrame")
+        credits.pack(fill="x")
+        ttk.Label(credits, text="Catalogue and previews: Custom Mario Kart Wiiki.",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(credits, text="OPEN WIIKI", style="Secondary.TButton",
+                   command=lambda: self._open_url(textures.WIKI)).pack(side="left", padx=8)
+        ttk.Button(credits, text="EDIT MODELS / TEXTURES", style="Secondary.TButton",
+                   command=lambda: self._open_url("https://github.com/snailspeed3/RiiStudio")).pack(side="left")
         search_row = ttk.Frame(top, style="App.TFrame")
         search_row.pack(fill="x")
         ttk.Label(search_row, text="Search", style="App.TLabel").pack(side="left")
@@ -286,7 +294,7 @@ class TextureBrowser(tk.Toplevel):
     def _import_file(self) -> None:
         path = self.app._choose_path(
             "texture_import", is_file=True, parent=self, title="Choose a texture pack",
-            filetypes=[("Vehicle texture packs", "*.szs *.zip"), ("All files", "*.*")],
+            filetypes=[("Vehicle texture packs", "*.szs *.zip *.rar"), ("All files", "*.*")],
         )
         if path:
             details = self.details
@@ -304,7 +312,7 @@ class TextureBrowser(tk.Toplevel):
                 self.status.config(text="Import failed")
                 messagebox.showerror("Texture import", str(error), parent=self)
                 return
-            self.apply(pack)
+            self.apply(pack, self)
             messagebox.showinfo(
                 "Texture ready",
                 f"Added {len(pack.files)} race archive(s). Only the characters and modes included in "

@@ -17,6 +17,15 @@ def vehicle_archive() -> bytes:
 
 
 class TextureTests(unittest.TestCase):
+    def test_import_names_use_wiki_title_or_readable_filename(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "Moonlight_Kart.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("mdf_kart-mr.szs", vehicle_archive())
+            self.assertEqual(textures.import_pack(source, 1, root / "data").name, "Moonlight Kart")
+            self.assertEqual(textures.import_pack(source, 1, root / "data", "Wiki Kart").name, "Wiki Kart")
+
     def test_import_filters_vehicle_and_character_files_and_round_trips(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

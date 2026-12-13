@@ -11,7 +11,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from vehiclegarage import textures, u8, yaz0
+from vehiclegarage import bmg, textures, u8, yaz0
 
 CHARACTERS = (
     ("Mario", "mr"), ("Baby Peach", "bpc"), ("Waluigi", "wl"), ("Bowser", "kp"),
@@ -105,6 +105,7 @@ class CharacterPack:
     author: str = ""
     tags: str = ""
     enabled: bool = False
+    game_name: str = ""
 
     @classmethod
     def from_json(cls, data: dict) -> "CharacterPack":
@@ -114,8 +115,10 @@ class CharacterPack:
             raise ValueError("Invalid saved character pack") from err
         if not isinstance(pack.id, str) or not re.fullmatch(r"[0-9a-f]{32}", pack.id):
             raise ValueError("Invalid character pack ID")
-        if any(not isinstance(value, str) for value in (pack.name, pack.source, pack.author, pack.tags)) or not pack.name.strip():
+        if any(not isinstance(value, str) for value in (pack.name, pack.source, pack.author, pack.tags, pack.game_name)) or not pack.name.strip():
             raise ValueError("Invalid character pack description")
+        if pack.game_name and not bmg.valid_vehicle_name(pack.game_name):
+            raise ValueError("Character in-game name must contain printable characters")
         if type(pack.slot) is not int or not 0 <= pack.slot < len(CHARACTERS):
             raise ValueError("Invalid character slot")
         if type(pack.enabled) is not bool or not isinstance(pack.files, dict) or not pack.files:
@@ -176,6 +179,32 @@ class Library:
                 raise ValueError("This character pack no longer exists")
             self.save([pack if item.id == pack.id else item for item in packs])
 
+    def activate(self, pack_id: str, slot: int, expected_replacement: str | None) -> None:
+        with self.lock:
+            packs = self.all()
+            pack = next((item for item in packs if item.id == pack_id), None)
+            if pack is None:
+                raise ValueError("This character pack no longer exists")
+            if pack.slot != slot:
+                raise ValueError(f"This pack is for {CHARACTERS[pack.slot][0]}; select that character.")
+            current = next((item for item in packs if item.enabled and item.slot == slot and item.id != pack_id), None)
+            if (current.id if current else None) != expected_replacement:
+                raise ValueError("The character changed while choosing a replacement. Please try again.")
+            if current:
+                current.enabled = False
+            pack.enabled = True
+            self.save(packs)
+
+    def restore_stock(self, slot: int) -> bool:
+        with self.lock:
+            packs = self.all()
+            current = next((item for item in packs if item.enabled and item.slot == slot), None)
+            if current is None:
+                return False
+            current.enabled = False
+            self.save(packs)
+            return True
+
     def remove(self, pack: CharacterPack) -> None:
         with self.lock:
             packs = self.all()
@@ -193,6 +222,7 @@ class Library:
             raise ValueError(f"No race archives found for {CHARACTERS[slot][0]}; this pack may target another character")
         for filename, data in files.items():
             _validate_character(data, filename)
+        display_name = bmg.imported_name(name if name else path.stem, filename=not bool(name))
         self.files.mkdir(parents=True, exist_ok=True)
         digests = {}
         for filename, data in sorted(files.items()):
@@ -201,15 +231,16 @@ class Library:
             if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
                 target.write_bytes(data)
             digests[filename] = digest
-        pack = CharacterPack(uuid.uuid4().hex, name or path.stem, slot, digests, source, author, tags)
+        pack = CharacterPack(uuid.uuid4().hex, display_name, slot, digests, source, author, tags,
+                             game_name=display_name)
         with self.lock:
             packs = self.all()
             self.save([*packs, pack])
         return pack
 
-    def outputs(self) -> list[tuple[str, bytes]]:
+    def outputs(self, items: list[CharacterPack] | None = None) -> list[tuple[str, bytes]]:
         result = []
-        for pack in self.all():
+        for pack in self.all() if items is None else items:
             if not pack.enabled:
                 continue
             for filename, digest in sorted(pack.files.items()):
@@ -222,3 +253,7 @@ class Library:
                 _validate_character(data, filename)
                 result.append(("Race/Kart/" + filename, data))
         return result
+
+
+def active_game_names(items: list[CharacterPack]) -> dict[int, str]:
+    return {item.slot: item.game_name for item in items if item.enabled and item.game_name}

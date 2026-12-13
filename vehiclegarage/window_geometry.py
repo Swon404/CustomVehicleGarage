@@ -5,7 +5,7 @@ import os
 import tkinter as tk
 from ctypes import wintypes
 from pathlib import Path
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox, simpledialog, ttk
 
 from vehiclegarage.settings import Settings
 
@@ -137,13 +137,26 @@ class StringDialog(simpledialog.Dialog):
         super().__init__(parent, title)
 
     def body(self, master):
-        tk.Label(master, text=self.prompt, justify="left").grid(row=0, padx=5, sticky="w")
-        self.entry = tk.Entry(master, name="entry")
-        self.entry.grid(row=1, padx=5, sticky="ew")
+        self.configure(background="#07152d")
+        master.configure(background="#07152d")
+        master.columnconfigure(0, weight=1)
+        ttk.Label(master, text=self.prompt, justify="left", style="Muted.TLabel").grid(
+            row=0, padx=10, pady=(10, 8), sticky="w"
+        )
+        self.entry = ttk.Entry(master, name="entry")
+        self.entry.grid(row=1, padx=10, pady=(0, 5), sticky="ew")
         self.entry.insert(0, self.initialvalue)
         self.entry.select_range(0, "end")
         self.bind("<Map>", self._mapped, add="+")
         return self.entry
+
+    def buttonbox(self):
+        box = ttk.Frame(self, style="App.TFrame")
+        ttk.Button(box, text="OK", style="Primary.TButton", command=self.ok).pack(side="left", padx=5, pady=8)
+        ttk.Button(box, text="CANCEL", style="Secondary.TButton", command=self.cancel).pack(side="left", padx=5, pady=8)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+        box.pack()
 
     def _mapped(self, event):
         if event.widget is self and not self._geometry_attached:
@@ -152,3 +165,28 @@ class StringDialog(simpledialog.Dialog):
 
     def apply(self):
         self.result = self.entry.get()
+
+
+class ConfirmDialog(simpledialog.Dialog):
+    def __init__(self, parent, title: str, prompt: str, confirm: str):
+        self.prompt, self.confirm = prompt, confirm
+        super().__init__(parent, title)
+
+    def body(self, master):
+        self.configure(background="#07152d")
+        master.configure(background="#07152d")
+        ttk.Label(master, text=self.prompt, justify="left", wraplength=460, style="Muted.TLabel").pack(
+            padx=12, pady=(12, 4), anchor="w"
+        )
+
+    def buttonbox(self):
+        box = ttk.Frame(self, style="App.TFrame")
+        ttk.Button(box, text=self.confirm, style="Primary.TButton", command=self.ok).pack(side="left", padx=5, pady=8)
+        cancel = ttk.Button(box, text="CANCEL", style="Secondary.TButton", command=self.cancel)
+        cancel.pack(side="left", padx=5, pady=8)
+        self.bind("<Escape>", self.cancel)
+        box.pack()
+        self.initial_focus = cancel
+
+    def apply(self):
+        self.result = True

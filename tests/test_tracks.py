@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 from tests.test_archives import build_u8
+from tests.test_kmp import course_kmp
 from tests import destroy_tk_app
 from vehiclegarage import cli, export, tracks, yaz0
 from vehiclegarage.app import GarageApp
@@ -65,6 +66,48 @@ class TrackTests(unittest.TestCase):
             original.game_name = "Bad\nname"
             with self.assertRaisesRegex(ValueError, "printable"):
                 library.save([original])
+
+    def test_lap_overrides_patch_both_variants_and_preserve_default_tracks(self):
+        def archive(laps):
+            return yaz0.compress(build_u8({
+                "course.kmp": course_kmp(laps), "course.kcl": b"collision", "course_model.brres": b"model",
+            }))
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            first = root / "first.szs"
+            first.write_bytes(archive(3))
+            first.with_name("first_d.szs").write_bytes(archive(3))
+            second = root / "second.szs"
+            second.write_bytes(archive(7))
+            library = tracks.Library(root / "data")
+            one = library.import_file(first)
+            two = library.import_file(second)
+            one.slot, one.enabled, one.laps = 0, True, 5
+            two.slot, two.enabled = 1, True
+            library.save([one, two])
+            self.assertTrue(tracks.needs_lap_patch(library.all()))
+            result = library.outputs()
+            from vehiclegarage import u8
+            self.assertEqual([u8.read_file(yaz0.decompress(data), "course.kmp")[28] for _, data in result],
+                             [5, 5, 3, 3])
+            self.assertEqual(first.read_bytes(), archive(3))
+            one.laps = None
+            self.assertFalse(tracks.needs_lap_patch([one, two]))
+            self.assertEqual(library.outputs([one, two])[2][1], second.read_bytes())
+            one.laps = 10
+            with self.assertRaisesRegex(ValueError, "between 1 and 9"):
+                library.save([one, two])
+
+    def test_invalid_kmp_is_reported_for_custom_laps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "course.szs"
+            source.write_bytes(course())
+            library = tracks.Library(Path(temp) / "data")
+            item = library.import_file(source)
+            item.slot, item.enabled, item.laps = 0, True, 5
+            with self.assertRaisesRegex(ValueError, "cannot set laps"):
+                library.outputs([item])
 
     def test_import_assign_and_install_replaces_both_course_variants(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -136,12 +179,46 @@ class TrackTests(unittest.TestCase):
                 z.writestr("notes.txt", "notes")
             library = tracks.Library(root / "data")
             items = library.import_files(archive, "Catalogue title", "Creator", "source", "Retro")
-            self.assertEqual([x.name for x in items], ["first/course", "second/course"])
+            self.assertEqual([x.name for x in items], ["first course", "second course"])
+            self.assertEqual([x.game_name for x in items], ["first course", "second course"])
             self.assertEqual([x.name for x in library.all()], [x.name for x in items])
             self.assertTrue(all(not x.enabled and x.slot is None and not x.author for x in items))
             self.assertTrue(all(x.source == "source" and x.tags == "Retro" for x in items))
             self.assertEqual((library.files / (items[0].multiplayer_digest + ".szs")).read_bytes(), course(b"split"))
             self.assertEqual(items[1].multiplayer_digest, "")
+
+    def test_import_uses_catalogue_or_track_filename_for_both_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            library = tracks.Library(root / "data")
+            source = root / "Moonlight_Road.szs"
+            source.write_bytes(course())
+            item = library.import_file(source)
+            self.assertEqual((item.name, item.game_name), ("Moonlight Road", "Moonlight Road"))
+            item = library.import_file(source, "Wiki Title")
+            self.assertEqual((item.name, item.game_name), ("Wiki Title", "Wiki Title"))
+            archive = root / "Download_Pack.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("folder/Actual_Track.szs", course())
+            item = library.import_file(archive)
+            self.assertEqual((item.name, item.game_name), ("Actual Track", "Actual Track"))
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("beginner_course.szs", course())
+            item = library.import_file(archive)
+            self.assertEqual((item.name, item.game_name), ("Download Pack", "Download Pack"))
+            self.assertEqual(library.all()[-1].game_name, "Download Pack")
+
+    def test_import_rejects_names_that_cannot_be_used_in_game_before_saving(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive = root / "pack.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("bad\nname.szs", course())
+            library = tracks.Library(root / "data")
+            with self.assertRaisesRegex(ValueError, "rename"):
+                library.import_file(archive)
+            self.assertEqual(library.all(), [])
+            self.assertFalse(library.files.exists())
 
     def test_multi_track_import_is_atomic_for_invalid_or_ambiguous_entries(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -224,7 +301,7 @@ class TrackTests(unittest.TestCase):
                 export.install_mod(root, "RMCE01", [], [out], track_files=[("../bad.szs", b"x")])
             self.assertEqual(xml.read_bytes(), previous)
 
-    def test_ui_conflict_requires_deactivation_before_replacement(self):
+    def test_ui_replaces_active_track_only_after_confirmation(self):
         try:
             probe = tk.Tk()
         except tk.TclError as error:
@@ -232,8 +309,8 @@ class TrackTests(unittest.TestCase):
         probe.destroy()
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
-                patch("vehiclegarage.app.messagebox.askyesno", return_value=True), \
-                patch("vehiclegarage.app.messagebox.showwarning") as warning:
+                patch("vehiclegarage.app.messagebox.askyesno", return_value=True) as split_screen, \
+                patch("vehiclegarage.app.ConfirmDialog") as confirm:
             root = Path(temp)
             source = root / "course.szs"
             source.write_bytes(course())
@@ -249,19 +326,70 @@ class TrackTests(unittest.TestCase):
                 app.saved_tracks.selection_set(first.id)
                 app._activate_track()
                 app.saved_tracks.selection_set(second.id)
+                confirm.return_value.result = False
                 app._activate_track()
-                warning.assert_called_once()
                 self.assertEqual([x.name for x in app.track_library.all() if x.enabled], ["First"])
-                app.saved_tracks.selection_set(first.id)
-                app._deactivate_track()
-                app.saved_tracks.selection_set(second.id)
+                confirm.return_value.result = True
+                split_screen.return_value = False
+                app._activate_track()
+                self.assertEqual([x.name for x in app.track_library.all() if x.enabled], ["First"])
+                split_screen.return_value = True
                 app._activate_track()
                 self.assertEqual([x.name for x in app.track_library.all() if x.enabled], ["Second"])
+                self.assertEqual({x.name for x in app.track_library.all()}, {"First", "Second"})
                 app.include_tracks.set(True)
                 app._refresh_install_summary()
                 self.assertIn("1 active custom track", app.install_summary.cget("text"))
             finally:
                 destroy_tk_app(app)
+
+    def test_restore_stock_uses_left_slot_even_with_other_saved_track_selected(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
+                patch("vehiclegarage.app.messagebox.showinfo") as info:
+            root = Path(temp)
+            source = root / "course.szs"
+            source.write_bytes(course())
+            app = GarageApp(root)
+            try:
+                first = app.track_library.import_file(source, "First")
+                second = app.track_library.import_file(source, "Second")
+                first.slot, first.enabled = 0, True
+                second.slot, second.enabled = 1, True
+                app.track_library.put(first)
+                app.track_library.put(second)
+                app._refresh_tracks()
+                app.track_slots.selection_set("0")
+                app.saved_tracks.selection_set(second.id)
+                app._restore_track_slot()
+                self.assertEqual([x.name for x in app.track_library.all() if x.enabled], ["Second"])
+                self.assertEqual(app.track_slots.item("0", "values")[0], "Stock")
+                app._restore_track_slot()
+                info.assert_called_once()
+                self.assertEqual(len(app.track_library.all()), 2)
+            finally:
+                destroy_tk_app(app)
+
+    def test_replacement_checks_stale_slot_and_preserves_library_on_save_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "course.szs"
+            source.write_bytes(course())
+            library = tracks.Library(root)
+            first = library.import_file(source, "First")
+            second = library.import_file(source, "Second")
+            library.activate(first.id, 0, None)
+            with self.assertRaisesRegex(ValueError, "slot changed"):
+                library.activate(second.id, 0, None)
+            with patch.object(library, "save", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    library.activate(second.id, 0, first.id)
+            self.assertEqual([x.name for x in library.all() if x.enabled], ["First"])
 
     def test_track_actions_fit_at_minimum_window_size(self):
         try:
@@ -286,6 +414,47 @@ class TrackTests(unittest.TestCase):
                                          app.winfo_rooty() + app.winfo_height())
                     self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
                                          app.winfo_rootx() + app.winfo_width())
+                heading = app.track_slots.master.winfo_children()[0]
+                for widget in heading.winfo_children():
+                    self.assertTrue(widget.winfo_ismapped())
+                    self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
+            finally:
+                destroy_tk_app(app)
+
+    def test_track_selection_shows_slot_and_saved_track_details(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"):
+            root = Path(temp)
+            source = root / "fig8.szs"
+            source.write_bytes(course())
+            app = GarageApp(root)
+            try:
+                item = app.track_library.import_file(source, "Figure Eight")
+                item.game_name, item.laps, item.slot, item.enabled = "fig8", 1, 0, True
+                app.track_library.put(item)
+                app._refresh_tracks()
+                app.track_slots.selection_set("1")
+                app.saved_tracks.selection_set(item.id)
+                app.update()
+                self.assertIn("Moo Moo Meadows", app.track_slot_summary.cget("text"))
+                self.assertIn("Currently: Stock track", app.track_slot_summary.cget("text"))
+                details = app.track_summary.cget("text")
+                self.assertIn("SAVED TRACK: Figure Eight", details)
+                self.assertIn("In-game name: fig8", details)
+                self.assertIn("Active in Luigi Circuit", details)
+                self.assertIn("Laps: 1", details)
+                item.game_name, item.enabled = "", False
+                app.track_library.put(item)
+                app._refresh_tracks()
+                self.assertIn("In-game name: (stock name)", app.track_summary.cget("text"))
+                self.assertIn("Not active", app.track_summary.cget("text"))
+                app.track_search.set("nothing matches")
+                self.assertIn("None selected", app.track_summary.cget("text"))
             finally:
                 destroy_tk_app(app)
 
@@ -314,6 +483,35 @@ class TrackTests(unittest.TestCase):
             finally:
                 destroy_tk_app(app)
 
+    def test_edit_laps_saves_clears_and_rejects_invalid_values(self):
+        try:
+            probe = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        probe.destroy()
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(GarageApp, "_autodetect_tool"), patch.object(GarageApp, "_check_update"), \
+                patch("vehiclegarage.app.StringDialog", side_effect=[
+                    SimpleNamespace(result="5"), SimpleNamespace(result="10"), SimpleNamespace(result=""),
+                ]), patch("vehiclegarage.app.messagebox.showerror") as error:
+            root = Path(temp)
+            source = root / "course.szs"
+            source.write_bytes(course())
+            app = GarageApp(root)
+            try:
+                item = app.track_library.import_file(source)
+                app._refresh_tracks()
+                app.saved_tracks.selection_set(item.id)
+                app._edit_track_laps()
+                self.assertEqual(app.track_library.all()[0].laps, 5)
+                app._edit_track_laps()
+                error.assert_called_once()
+                self.assertEqual(app.track_library.all()[0].laps, 5)
+                app._edit_track_laps()
+                self.assertIsNone(app.track_library.all()[0].laps)
+            finally:
+                destroy_tk_app(app)
+
     def test_browser_search_and_import_keep_creator_and_tags(self):
         try:
             probe = tk.Tk()
@@ -325,7 +523,7 @@ class TrackTests(unittest.TestCase):
                 patch("vehiclegarage.tracks.catalogue", return_value={"3DS Course": ["Retro"], "Other": ["Custom"]}), \
                 patch("vehiclegarage.tracks.page_details", return_value={
                     "title": "3DS Course", "author": "Creator", "url": "https://mkwiiki.org/wiki/Course",
-                    "downloads": [], "preview": "",
+                    "downloads": ["https://example.com/course.zip"], "preview": "",
                 }), patch("vehiclegarage.track_browser.messagebox.showinfo") as confirmation:
             root = Path(temp)
             source = root / "course.szs"
@@ -338,10 +536,14 @@ class TrackTests(unittest.TestCase):
                 self.assertEqual(browser.visible, ["3DS Course"])
                 browser.listbox.selection_set(0)
                 browser._selected()
+                self.assertIn("Creator: Creator", browser.info.cget("text"))
+                self.assertIn("Wiki source: https://mkwiiki.org/wiki/Course", browser.info.cget("text"))
+                self.assertIn("Download site: example.com", browser.info.cget("text"))
                 app._choose_path = Mock(return_value=str(source))
                 browser._import()
                 item = app.track_library.all()[0]
                 self.assertEqual(item.author, "Creator")
+                self.assertEqual(item.game_name, "3DS Course")
                 self.assertTrue(tracks.matches_search(item.tags, "Mario Kart 7"))
                 confirmation.assert_called_once()
                 self.assertIn("3DS Course", confirmation.call_args.args[1])
@@ -355,9 +557,27 @@ class TrackTests(unittest.TestCase):
                 browser._import()
                 self.assertEqual([x.name for x in app.track_library.all()],
                                  ["3DS Course", "first", "second"])
+                self.assertEqual([x.game_name for x in app.track_library.all()],
+                                 ["3DS Course", "first", "second"])
                 self.assertIn("2 tracks", confirmation.call_args.args[1])
                 browser.geometry("760x500")
                 browser.update()
+                credits = next(widget for widget in browser.info.master.master.master.winfo_children()
+                               if any(child.winfo_class() == "TButton" and child.cget("text") == "OPEN WIIKI"
+                                      for child in widget.winfo_children()))
+                self.assertTrue(any("Custom Mario Kart Wiiki" in child.cget("text")
+                                    for child in credits.winfo_children() if child.winfo_class() == "TLabel"))
+                for child in credits.winfo_children():
+                    if child.winfo_class() == "TButton":
+                        self.assertTrue(child.winfo_ismapped())
+                        self.assertLessEqual(child.winfo_rootx() + child.winfo_width(),
+                                             browser.winfo_rootx() + browser.winfo_width())
+                with patch("vehiclegarage.track_browser.webbrowser.open", return_value=True) as open_page:
+                    for child in credits.winfo_children():
+                        if child.winfo_class() == "TButton":
+                            child.invoke()
+                    self.assertEqual([call.args[0] for call in open_page.call_args_list],
+                                     ["https://mkwiiki.org", "https://github.com/WiiListZ/mkwii-advanced-editor"])
                 panel = browser.info.master
                 buttons = [widget for widget in panel.winfo_children() if widget.winfo_class() == "TButton"]
                 self.assertEqual(len(buttons), 3)

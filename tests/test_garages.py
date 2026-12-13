@@ -261,6 +261,8 @@ class GarageUiTests(unittest.TestCase):
                 app.update()
                 self.assertIn("... and 30 more.", app.install_summary.cget("text"))
                 self.assertTrue(app.build_button.winfo_ismapped())
+                self.assertEqual(app.build_button.cget("style"), "Secondary.TButton")
+                self.assertEqual(app.play_button.cget("style"), "Primary.TButton")
                 self.assertLessEqual(app.build_button.winfo_rooty() + app.build_button.winfo_height(),
                                      app.winfo_rooty() + app.winfo_height())
                 app.show_page("garage")

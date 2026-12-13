@@ -25,6 +25,7 @@ KARTPARAM_ARCHIVES = {
 MACHINE_PARA_ARCHIVES = tuple(path for path in KARTPARAM_ARCHIVES if path.startswith("Scene/UI/"))
 MACHINE_PARA_PATH = "parameter/machine_para.bin"
 REQUIRED_ARCHIVE = "Race/Common.szs"
+LAP_MODULE = "rel/StaticR.rel"
 MESSAGE_ARCHIVE_STEMS = (
     "Award",
     "Channel",
@@ -165,7 +166,7 @@ def import_game(dolphintool: Path, disc: Path, cache: Path) -> str:
         shutil.rmtree(target)
     staging = cache / "_staging"
     localized_archives = localized_message_archives(game_id)
-    required_archives = [*kartparam_archives(game_id), *localized_archives]
+    required_archives = [*kartparam_archives(game_id), *localized_archives, LAP_MODULE]
     for archive in required_archives:
         if staging.exists():
             shutil.rmtree(staging)

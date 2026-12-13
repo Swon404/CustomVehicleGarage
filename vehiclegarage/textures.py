@@ -4,15 +4,17 @@ import hashlib
 import json
 import re
 import struct
+import tempfile
 import time
 import urllib.parse
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
-from vehiclegarage import u8, yaz0
+from vehiclegarage import bmg, rar, u8, yaz0
 from vehiclegarage.vehicles import VEHICLES
 
 WIKI = "https://mkwiiki.org"
@@ -112,8 +114,21 @@ def _validate_szs(data: bytes, filename: str) -> None:
 
 class PackVariants(ValueError):
     def __init__(self, folders: tuple[str, ...]):
-        super().__init__("The ZIP contains alternative folders for the same race archives")
+        super().__init__("The archive contains alternative folders for the same race archives")
         self.folders = folders
+
+
+@contextmanager
+def open_pack_archive(path: Path):
+    if path.suffix.lower() == ".rar":
+        with tempfile.TemporaryFile() as temporary:
+            rar.write_zip(path, temporary, max_entries=MAX_ENTRIES, max_file=MAX_DOWNLOAD, max_total=MAX_PACK)
+            temporary.seek(0)
+            with zipfile.ZipFile(temporary) as archive:
+                yield archive
+    else:
+        with zipfile.ZipFile(path) as archive:
+            yield archive
 
 
 def read_pack_files(path: Path, matches, *, allow_variants: bool = False,
@@ -128,18 +143,19 @@ def read_pack_files(path: Path, matches, *, allow_variants: bool = False,
             if path.stat().st_size > MAX_DOWNLOAD:
                 raise ValueError(f"{path.name} is too large")
             items[path.name] = path.read_bytes()
-    elif path.suffix.lower() == ".zip":
+    elif path.suffix.lower() in (".zip", ".rar"):
+        archive_type = path.suffix[1:].upper()
         try:
-            with zipfile.ZipFile(path) as archive:
+            with open_pack_archive(path) as archive:
                 entries = archive.infolist()
                 if len(entries) > MAX_ENTRIES:
-                    raise ValueError("ZIP contains too many files")
+                    raise ValueError(f"{archive_type} contains too many files")
                 total = 0
                 matched = []
                 for entry in entries:
                     parts = PurePosixPath(entry.filename.replace("\\", "/"))
                     if parts.is_absolute() or ".." in parts.parts or ":" in entry.filename:
-                        raise ValueError("ZIP contains an unsafe path")
+                        raise ValueError(f"{archive_type} contains an unsafe path")
                     filename = parts.name
                     if entry.is_dir() or not matches(filename):
                         continue
@@ -154,32 +170,32 @@ def read_pack_files(path: Path, matches, *, allow_variants: bool = False,
                     by_name.setdefault(parts.name, []).append(parts)
                 duplicates = {name: paths for name, paths in by_name.items() if len(paths) > 1}
                 if duplicates and not allow_variants:
-                    raise ValueError(f"ZIP contains more than one {next(iter(duplicates))}")
+                    raise ValueError(f"{archive_type} contains more than one {next(iter(duplicates))}")
                 if any(len(set(paths)) != len(paths) for paths in duplicates.values()):
-                    raise ValueError("ZIP contains duplicate files in the same folder; extract it and choose a version")
+                    raise ValueError(f"{archive_type} contains duplicate files in the same folder; extract it and choose a version")
                 folders = tuple(sorted({str(parts.parent) for paths in duplicates.values() for parts in paths}))
                 if folders and variant is None:
                     raise PackVariants(folders)
                 if variant is not None:
                     if variant not in folders:
-                        raise ValueError("The chosen ZIP alternative is no longer available")
+                        raise ValueError(f"The chosen {archive_type} alternative is no longer available")
                     selected = PurePosixPath(variant)
                     included = {selected, *selected.parents}
                     if any(not any(parts.parent in included for parts in paths) for paths in duplicates.values()):
-                        raise ValueError("ZIP has separate sets of alternatives; extract it and choose the files to import")
+                        raise ValueError(f"{archive_type} has separate sets of alternatives; extract it and choose the files to import")
                     matched = [(entry, parts) for entry, parts in matched if parts.parent in included]
                     matched.sort(key=lambda pair: len(pair[1].parent.parts))
                 for entry, parts in matched:
                     items[parts.name] = archive.read(entry)
         except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as err:
-            raise ValueError(f"Cannot read texture ZIP: {err}") from err
+            raise ValueError(f"Cannot read texture {archive_type}: {err}") from err
     else:
-        raise ValueError("Choose an SZS or ZIP file. Other archive formats must be extracted first.")
+        raise ValueError("Choose an SZS, ZIP or RAR file. Other archive formats must be extracted first.")
     return items
 
 
 def import_pack(path: Path, slot: int, storage: Path, name: str = "", source: str = "", author: str = "") -> TexturePack:
-    """Import only correctly named race archives; do not extract arbitrary ZIP paths."""
+    """Import only correctly named race archives without extracting arbitrary paths."""
     if not 0 <= slot < len(VEHICLE_PREFIXES):
         raise ValueError("Choose a valid vehicle first")
     items = read_pack_files(path, lambda filename: matches_slot(filename, slot))
@@ -190,6 +206,7 @@ def import_pack(path: Path, slot: int, storage: Path, name: str = "", source: st
         )
     for filename, data in items.items():
         _validate_szs(data, filename)
+    display_name = bmg.imported_name(name if name else path.stem, filename=not bool(name))
     storage.mkdir(parents=True, exist_ok=True)
     files = {}
     for filename, data in sorted(items.items()):
@@ -198,7 +215,7 @@ def import_pack(path: Path, slot: int, storage: Path, name: str = "", source: st
         if not destination.is_file() or hashlib.sha256(destination.read_bytes()).hexdigest() != digest:
             destination.write_bytes(data)
         files[filename] = digest
-    return TexturePack(name or path.stem, slot, files, source, author)
+    return TexturePack(display_name, slot, files, source, author)
 
 
 def texture_outputs(pack: TexturePack, slot: int, storage: Path) -> list[tuple[str, bytes]]:

@@ -77,6 +77,56 @@ class CreationTests(unittest.TestCase):
 
 
 class ExportTests(unittest.TestCase):
+    def test_character_names_patch_localized_archives_and_invalidate_cache(self):
+        messages = [(0x2328, "Mario"), (0x2329, "Baby Peach")]
+        source = yaz0.compress(build_u8({"message": {"Common.bmg": build_bmg(messages)}}))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, out = root / "game", root / "out"
+            archives = disc.localized_message_archives("RMCE01")
+            for archive in archives:
+                path = game / archive
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(source)
+            with patch.object(export, "patch_vehicle_names_archive",
+                              wraps=export.patch_vehicle_names_archive) as patch_names:
+                export.build_mod(game, "RMCE01", [], out, character_names={0: "One"})
+                export.build_mod(game, "RMCE01", [], out, character_names={0: "One"})
+                self.assertEqual(patch_names.call_count, len(archives))
+                export.build_mod(game, "RMCE01", [], out, character_names={0: "Two"})
+                self.assertEqual(patch_names.call_count, len(archives) * 2)
+            for archive in archives:
+                data = yaz0.decompress((out / export.MOD_FOLDER / archive).read_bytes())
+                common = u8.read_file(data, "message/Common.bmg")
+                self.assertEqual(bmg.read_message(common, 0x2328), "Two")
+                self.assertEqual(bmg.read_message(common, 0x2329), "Baby Peach")
+            reports = []
+            original = {0: "Far too long"}
+            export.build_mod(game, "RMCE01", [], out, progress=lambda message, _: reports.append(message),
+                             character_names=original)
+            self.assertEqual(original, {0: "Far too long"})
+            self.assertIn("Shortened character names: Far too long -> Far t", reports)
+            data = yaz0.decompress((out / export.MOD_FOLDER / archives[0]).read_bytes())
+            self.assertEqual(bmg.read_message(u8.read_file(data, "message/Common.bmg"), 0x2328), "Far t")
+
+    def test_character_names_fit_smallest_archive_and_keep_unicode_intact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, out = root / "game", root / "out"
+            archives = disc.localized_message_archives("RMCE01")
+            for index, archive in enumerate(archives):
+                messages = [(0x2328, "Four" if index == 0 else "Longer space"), (0x2329, "Peach")]
+                source = yaz0.compress(build_u8({"message": {"Common.bmg": build_bmg(messages)}}))
+                path = game / archive
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(source)
+            export.build_mod(game, "RMCE01", [], out, character_names={0: "A😀🚗"})
+            for archive in archives:
+                data = yaz0.decompress((out / export.MOD_FOLDER / archive).read_bytes())
+                common = u8.read_file(data, "message/Common.bmg")
+                self.assertEqual(bmg.read_message(common, 0x2328), "A😀")
+                self.assertEqual(bmg.read_message(common, 0x2329), "Peach")
+
     def test_track_and_vehicle_names_share_archives_and_track_changes_invalidate_cache(self):
         messages = [
             (9100, "Standard Kart S"), (9118, "Standard Kart S"), (9121, "Standard Kart S"),

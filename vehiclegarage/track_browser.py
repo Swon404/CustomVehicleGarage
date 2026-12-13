@@ -1,11 +1,12 @@
 """Browse the community track catalogue and import downloaded courses."""
 
 import tkinter as tk
+import urllib.parse
 import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from vehiclegarage import preview, tracks
+from vehiclegarage import preview, textures, tracks
 
 
 class TrackBrowser(tk.Toplevel):
@@ -15,6 +16,8 @@ class TrackBrowser(tk.Toplevel):
     cache_folder = "track-cache"
     window_key = "track_browser"
     tag_values = ("All", "Custom", "Retro", "Edit", "Texture")
+    editor_label = "CREATE TRACKS"
+    editor_url = "https://github.com/WiiListZ/mkwii-advanced-editor"
 
     def __init__(self, app, library, changed):
         super().__init__(app)
@@ -40,6 +43,14 @@ class TrackBrowser(tk.Toplevel):
         ttk.Label(outer, text=f"1. Select a {self.item_label}.  2. Open its download page and save the file.  "
                   "3. Return here and import the downloaded SZS or ZIP.",
                   style="Muted.TLabel").pack(anchor="w")
+        credits = ttk.Frame(outer, style="App.TFrame")
+        credits.pack(fill="x", pady=(2, 0))
+        ttk.Label(credits, text="Catalogue and previews: Custom Mario Kart Wiiki.",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(credits, text="OPEN WIIKI", style="Secondary.TButton",
+                   command=lambda: self._open_url(textures.WIKI)).pack(side="left", padx=8)
+        ttk.Button(credits, text=self.editor_label, style="Secondary.TButton",
+                   command=lambda: self._open_url(self.editor_url)).pack(side="left")
         row = ttk.Frame(outer, style="App.TFrame")
         row.pack(fill="x", pady=8)
         ttk.Label(row, text="Search", style="App.TLabel").pack(side="left", padx=(0, 8))
@@ -179,8 +190,11 @@ class TrackBrowser(tk.Toplevel):
                 return
             details, image_data, image_error = result
             self.details = details
+            downloads = details.get("downloads", [])
+            download_host = urllib.parse.urlsplit(downloads[0]).hostname if downloads else None
             self.info.config(text=f"{title}\nCreator: {details.get('author') or 'Unknown'}\n"
-                             f"Tags: {', '.join(self.items[title])}\n{details['url']}")
+                             f"Tags: {', '.join(self.items[title])}\nWiki source: {details['url']}\n"
+                             f"Download site: {download_host or 'See wiki page'}")
             if image_data:
                 try:
                     self.image = tk.PhotoImage(master=self, data=image_data)
@@ -208,9 +222,13 @@ class TrackBrowser(tk.Toplevel):
             return details, image_data, image_error
         self.app._run_in_background(work, done)
 
+    def _open_url(self, url):
+        if not webbrowser.open(url):
+            messagebox.showerror("Browser", f"Could not open {url}", parent=self)
+
     def _open_page(self):
-        if self.details and not webbrowser.open(self.details["url"]):
-            messagebox.showerror("Browser", "Could not open the wiki page", parent=self)
+        if self.details:
+            self._open_url(self.details["url"])
 
     def _open_download(self):
         if not self.details:
@@ -250,7 +268,8 @@ class TrackBrowser(tk.Toplevel):
         messagebox.showinfo(
             "Tracks saved",
             f"{saved} {'has' if len(result) == 1 else 'have'} been added to your saved tracks.\n\n"
-            "Close the track library, then choose a stock slot and activate the track in My Tracks.",
+            "Close the track library, then choose a stock slot and activate the track in My Tracks. "
+            "The in-game name is set automatically; edit it if it does not fit.",
             parent=self,
         )
 
@@ -258,7 +277,7 @@ class TrackBrowser(tk.Toplevel):
         label = getattr(self, "item_label", "track")
         path = self.app._choose_path(f"{label}_import", is_file=True, parent=self,
                                      title=f"Choose a {label}",
-                                     filetypes=[(f"{label.title()} files", "*.szs *.zip"), ("All files", "*.*")])
+                                     filetypes=[(f"{label.title()} files", "*.szs *.zip *.rar"), ("All files", "*.*")])
         if path:
             details = self.details
             tags = self._import_tags(details)
