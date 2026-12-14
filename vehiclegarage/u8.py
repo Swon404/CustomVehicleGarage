@@ -54,3 +54,31 @@ def read_file(data: bytes, path: str) -> bytes:
         raise KeyError(f"{path} is not in the archive")
     offset, size = files[path]
     return data[offset : offset + size]
+
+
+def replace_files(data: bytes, replacements: dict[str, bytes]) -> bytes:
+    """Repack existing files of different sizes, preserving names and directories."""
+    files = find_files(data)
+    missing = replacements.keys() - files.keys()
+    if missing:
+        raise ValueError(f"Archive has no {sorted(missing)[0]}")
+    root, _, start = struct.unpack_from(">III", data, 4)
+    count = struct.unpack_from(">I", data, root + 8)[0]
+    if not root + count * 12 <= start <= len(data):
+        raise ValueError("Invalid U8 data offset")
+    out = bytearray(data[:start])
+    # File order in find_files matches the file nodes, including nested folders.
+    entries = iter(files.items())
+    for i in range(1, count):
+        node = root + i * 12
+        if data[node] == 1:
+            continue
+        path, (offset, size) = next(entries)
+        if offset < start or offset + size > len(data):
+            raise ValueError("Invalid U8 file bounds")
+        content = replacements.get(path, data[offset:offset + size])
+        out.extend(bytes((-len(out)) % 32))
+        struct.pack_into(">II", out, node + 4, len(out), len(content))
+        out.extend(content)
+    out.extend(bytes((-len(out)) % 32))
+    return bytes(out)

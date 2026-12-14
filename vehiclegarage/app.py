@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from vehiclegarage import bmg, characters, disc, dolphin, export, garages, presets, tracks, updater
+from vehiclegarage import bmg, characters, disc, dolphin, export, garages, items, presets, tracks, updater
 from vehiclegarage.character_browser import CharacterBrowser, import_character_pack
 from vehiclegarage.creations import Creation, slot_conflicts
 from vehiclegarage.garage_library import GarageCharacters, GarageTracks
@@ -22,6 +22,7 @@ from vehiclegarage.stats import (
 )
 from vehiclegarage.texture_browser import TextureBrowser
 from vehiclegarage.track_browser import TrackBrowser
+from vehiclegarage.item_browser import ItemPage
 from vehiclegarage.textures import TexturePack
 from vehiclegarage.vehicles import VEHICLES, WEIGHT_CLASSES
 from vehiclegarage.version import OFFICIAL_RELEASE, VERSION
@@ -111,6 +112,8 @@ class GarageApp(tk.Tk):
         self._build_garage_page()
         self._build_tracks_page()
         self._build_characters_page()
+        self.item_page = ItemPage(self._new_page("items"), self)
+        self.item_page.pack(fill="both", expand=True)
         self._build_vehicle_page()
         self._build_editor_page()
         self._build_install_page()
@@ -346,20 +349,23 @@ class GarageApp(tk.Tk):
             ("vehicles", "CHOOSE VEHICLE"),
             ("tracks", "MY TRACKS"),
             ("characters", "MY CHARACTERS"),
+            ("items", "MY ITEMS"),
             ("install", "BUILD & INSTALL"),
         ):
             button = ttk.Button(nav, text=label, style="Nav.TButton", command=lambda k=key: self._navigate(k))
             button.pack(side="left", padx=(0, 7))
             self.nav_buttons[key] = button
+        utilities = ttk.Frame(self, style="App.TFrame", padding=(14, 0, 14, 4))
+        utilities.pack(fill="x")
         self.nav_buttons["setup"] = ttk.Button(
-            nav,
+            utilities,
             text="SETUP",
             style="Nav.TButton",
             command=lambda: self._navigate("setup"),
         )
         self.nav_buttons["setup"].pack(side="right")
         self.update_button = ttk.Button(
-            nav,
+            utilities,
             text="UPDATE TO LATEST",
             style="Nav.TButton",
             command=self._install_update,
@@ -418,6 +424,8 @@ class GarageApp(tk.Tk):
             self._refresh_install_summary()
         if key == "tracks":
             self._refresh_tracks()
+        if key == "items":
+            self.item_page.refresh()
         if key == "characters":
             self._refresh_characters()
         self.show_page(key)
@@ -1395,7 +1403,7 @@ class GarageApp(tk.Tk):
             messagebox.showwarning("Remember folder", f"Export succeeded, but its folder could not be saved: {err}", parent=self)
         detail = "Exported stats and texture references, not texture or game files."
         if not vehicle:
-            detail += "\nTrack and character selections are not included."
+            detail += "\nTrack, character and item selections are not included."
         messagebox.showinfo("Export complete", detail, parent=self)
 
     def _export_garage(self) -> None:
@@ -1428,7 +1436,7 @@ class GarageApp(tk.Tk):
             except (OSError, ValueError) as err:
                 messagebox.showerror("Import failed", str(err), parent=self)
                 return
-            detail = f"Imported {len(items)} vehicle(s) into {name.strip()}.\nTracks and characters start stock."
+            detail = f"Imported {len(items)} vehicle(s) into {name.strip()}.\nTracks, characters and items start stock."
         else:
             try:
                 _, conflict = self.garages.add_vehicle(items[0])
@@ -2296,7 +2304,7 @@ class GarageApp(tk.Tk):
                              "\nCustom tracks are off. Building removes previously installed track replacements.")
         except (OSError, ValueError, TypeError) as err:
             track_summary = f"\nCould not read saved tracks: {err}"
-        track_summary += "\nActive character replacements are included; manage them in My Characters."
+        track_summary += "\nActive character and item appearances are included; manage them in My Characters and My Items."
         if self.build_collection.get() == "onny":
             draft = "\nDevelopment draft will be used." if not OFFICIAL_RELEASE and (self.root_dir / presets.DRAFT_FILE).is_file() else ""
             self.install_summary.config(
@@ -2513,6 +2521,7 @@ class GarageApp(tk.Tk):
         include_tracks = self.include_tracks.get()
         track_library = self.track_library
         character_library = self.character_library
+        item_garage_id = self.garages.active_id
         image = Path(self.settings.disc) if self.settings.disc else None
         tool = Path(self.settings.dolphintool) if self.settings.dolphintool else None
         exe = tool.with_name("Dolphin.exe") if tool else None
@@ -2562,11 +2571,13 @@ class GarageApp(tk.Tk):
             track_files = track_library.outputs(saved_tracks) if include_tracks else None
             track_names = tracks.active_game_names(saved_tracks)
             saved_characters = character_library.all()
+            item_models = items.Library(self.root_dir).selected_models(self.garages, item_garage_id)
             result = export.install_mod(self.cache / game, game, build_creations, targets, progress,
                                         texture_dir(self.root_dir), cancel, track_files, track_names,
                                         character_files=character_library.outputs(saved_characters),
                                         laps_enabled=tracks.needs_lap_patch(saved_tracks),
-                                        character_names=characters.active_game_names(saved_characters))
+                                        character_names=characters.active_game_names(saved_characters),
+                                        item_models=item_models)
             if play:
                 dolphin.launch_mod(exe, image, game, self.folders.riivolution, self.root_dir / "dolphin-launch.json")
             return result, shortened

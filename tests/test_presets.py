@@ -1,3 +1,4 @@
+from vehiclegarage.garages import Garages
 import tempfile
 import tkinter as tk
 import unittest
@@ -159,7 +160,7 @@ class PresetTests(unittest.TestCase):
             output.write_text("unchanged", encoding="utf-8")
             items = presets.creations()[:-1]
             app = SimpleNamespace(
-                library=Mock(all=Mock(return_value=items)), stock=None, root_dir=root,
+                library=Mock(all=Mock(return_value=items)), stock=None, root_dir=root, garages=Garages(root),
                 settings=SimpleNamespace(picker_folder=Mock(return_value=root), remember_folder=Mock()),
             )
             with patch("vehiclegarage.app.OFFICIAL_RELEASE", False), \
@@ -263,7 +264,7 @@ class PresetTests(unittest.TestCase):
                 settings=settings, use_riivolution=Mock(get=Mock(return_value=False)),
                 use_sd_sync=Mock(get=Mock(return_value=False)), use_custom=Mock(get=Mock(return_value=True)),
                 custom_var=Mock(get=Mock(return_value=str(root / "out"))),
-                root_dir=root, cache=root / "cache", build_button=Mock(), play_button=Mock(),
+                root_dir=root, garages=Garages(root), cache=root / "cache", build_button=Mock(), play_button=Mock(),
                 cancel_build_button=Mock(), install_status=Mock(), progress=Mock(), events=Queue(),
                 _run_in_background=lambda work, done: done(work(), None),
             )
@@ -293,7 +294,7 @@ class PresetTests(unittest.TestCase):
                 settings=settings, use_riivolution=Mock(get=Mock(return_value=False)),
                 use_sd_sync=Mock(get=Mock(return_value=False)), use_custom=Mock(get=Mock(return_value=True)),
                 custom_var=Mock(get=Mock(return_value=str(root / "out"))),
-                root_dir=root, cache=root / "cache", build_button=Mock(), play_button=Mock(),
+                root_dir=root, garages=Garages(root), cache=root / "cache", build_button=Mock(), play_button=Mock(),
                 cancel_build_button=Mock(), install_status=Mock(), progress=Mock(), events=Queue(),
                 _run_in_background=lambda work, done: done(work(), None),
             )

@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from vehiclegarage import characters, disc, export, presets, tracks
+from vehiclegarage import characters, disc, export, items, presets, tracks
 from vehiclegarage.garages import Garages
 from vehiclegarage.garage_library import GarageCharacters, GarageTracks
 from vehiclegarage.settings import Settings, cache_dir, data_dir, texture_dir
@@ -41,7 +41,8 @@ def build(args: argparse.Namespace) -> int:
                            track_names=tracks.active_game_names(saved_tracks),
                            character_files=character_library.outputs(saved_characters),
                            laps_enabled=tracks.needs_lap_patch(saved_tracks),
-                           character_names=characters.active_game_names(saved_characters))
+                           character_names=characters.active_game_names(saved_characters),
+                           item_models=items.Library(root).selected_models(garages))
     print(f"wrote mod to {out}")
     return 0
 

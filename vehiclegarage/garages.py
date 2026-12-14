@@ -281,6 +281,13 @@ class Garages:
                 library.save(replace(item, number=number))
             os.replace(stage, destination)
         try:
+            if copy_from is not None:
+                with self.lock:
+                    selections = self._item_selections()
+                    copied = selections.get(copy_from, {})
+                    if copied:
+                        selections[garage_id] = copied.copy()
+                        _write_json(self.root / "item-selections.json", selections)
             self._save({**self._data, "garages": [*self._data["garages"], {
                 "id": garage_id, "name": name, "fit_names": fit_names, "tracks": source, "characters": characters,
             }]})
@@ -290,6 +297,11 @@ class Garages:
         return garage_id
 
     def selections(self, kind: str, garage_id: str | None = None) -> dict[str, int]:
+        if kind == "items":
+            garage_id = garage_id or self.active_id
+            self.name(garage_id)
+            with self.lock:
+                return self._item_selections().get(garage_id, {}).copy()
         if kind not in ("tracks", "characters"):
             raise ValueError("Invalid garage selection type.")
         garage_id = garage_id or self.active_id
@@ -299,6 +311,24 @@ class Garages:
 
     def set_selection(self, kind: str, garage_id: str, item_id: str, slot: int | None,
                       expected: str | None = None) -> None:
+        if kind == "items":
+            self.name(garage_id)
+            if (not isinstance(item_id, str) or not _ID.fullmatch(item_id)
+                    or (slot is not None and (type(slot) is not int or slot != 0))):
+                raise ValueError("Invalid item selection")
+            with self.lock:
+                data = self._item_selections()
+                selected = data.get(garage_id, {}).copy()
+                if slot is None:
+                    selected.pop(item_id, None)
+                else:
+                    existing = next((ident for ident in selected if ident != item_id), None)
+                    if existing != expected:
+                        raise ValueError("The item pack changed. Please try again.")
+                    selected = {item_id: 0}
+                data[garage_id] = selected
+                _write_json(self.root / "item-selections.json", data)
+            return
         if (kind not in ("tracks", "characters") or not isinstance(item_id, str)
                 or not _ID.fullmatch(item_id) or (slot is not None
                 and (type(slot) is not int or not 0 <= slot < (32 if kind == "tracks" else 24)))):
@@ -319,8 +349,40 @@ class Garages:
                        for item in self._data["garages"]]
             self._save({**self._data, "garages": entries})
 
+    def _item_selections(self) -> dict:
+        # Separate storage keeps garage files readable by releases without item support.
+        path = self.root / "item-selections.json"
+        if not path.exists():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid saved item selections")
+        for garage_id, selected in data.items():
+            if (not isinstance(garage_id, str) or (garage_id != "default" and not _ID.fullmatch(garage_id))
+                    or not isinstance(selected, dict)
+                    or any(not isinstance(ident, str) or not _ID.fullmatch(ident)
+                           or type(slot) is not int or slot != 0 for ident, slot in selected.items())):
+                raise ValueError("Invalid saved item selections")
+        return data
+
+    def replace_item_selection(self, garage_id: str, expected: dict, selected: dict) -> None:
+        """Atomically update appearance packs after checking file-level conflicts in the library."""
+        self.name(garage_id)
+        if any(not isinstance(ident, str) or not _ID.fullmatch(ident)
+               or type(slot) is not int or slot != 0 for ident, slot in selected.items()):
+            raise ValueError("Invalid item selection")
+        with self.lock:
+            data = self._item_selections()
+            if data.get(garage_id, {}) != expected:
+                raise ValueError("The item selection changed. Please try again.")
+            data[garage_id] = selected.copy()
+            _write_json(self.root / "item-selections.json", data)
+
     def garages_using(self, kind: str, item_id: str) -> list[str]:
         with self.lock:
+            if kind == "items":
+                selections = self._item_selections()
+                return [name for ident, name in self.entries() if item_id in selections.get(ident, {})]
             return [item["name"] for item in self._data["garages"] if item_id in item[kind]]
 
     def rename(self, garage_id: str, name: str) -> None:

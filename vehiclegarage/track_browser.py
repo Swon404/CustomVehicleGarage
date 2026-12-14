@@ -18,6 +18,8 @@ class TrackBrowser(tk.Toplevel):
     tag_values = ("All", "Custom", "Retro", "Edit", "Texture")
     editor_label = "CREATE TRACKS"
     editor_url = "https://github.com/WiiListZ/mkwii-advanced-editor"
+    import_extensions = "*.szs *.zip *.rar"
+    import_description = "SZS, ZIP or RAR"
 
     def __init__(self, app, library, changed):
         super().__init__(app)
@@ -41,7 +43,7 @@ class TrackBrowser(tk.Toplevel):
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text=self.heading, style="PageTitle.TLabel").pack(anchor="w")
         ttk.Label(outer, text=f"1. Select a {self.item_label}.  2. Open its download page and save the file.  "
-                  "3. Return here and import the downloaded SZS or ZIP.",
+                  f"3. Return here and import the downloaded {self.import_description}.",
                   style="Muted.TLabel").pack(anchor="w")
         credits = ttk.Frame(outer, style="App.TFrame")
         credits.pack(fill="x", pady=(2, 0))
@@ -209,7 +211,7 @@ class TrackBrowser(tk.Toplevel):
             elif not image_data:
                 self.preview.config(image="", text="No preview available")
         def work():
-            details = tracks.page_details(title, self.cache)
+            details = self._details(title)
             image_data = None
             image_error = None
             if details.get("preview"):
@@ -221,6 +223,9 @@ class TrackBrowser(tk.Toplevel):
                     image_error = str(err)
             return details, image_data, image_error
         self.app._run_in_background(work, done)
+
+    def _details(self, title):
+        return tracks.page_details(title, self.cache)
 
     def _open_url(self, url):
         if not webbrowser.open(url):
@@ -277,7 +282,7 @@ class TrackBrowser(tk.Toplevel):
         label = getattr(self, "item_label", "track")
         path = self.app._choose_path(f"{label}_import", is_file=True, parent=self,
                                      title=f"Choose a {label}",
-                                     filetypes=[(f"{label.title()} files", "*.szs *.zip *.rar"), ("All files", "*.*")])
+                                     filetypes=[(f"{label.title()} files", self.import_extensions), ("All files", "*.*")])
         if path:
             details = self.details
             tags = self._import_tags(details)

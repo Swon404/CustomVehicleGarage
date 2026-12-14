@@ -622,7 +622,7 @@ class TrackTests(unittest.TestCase):
     def test_browser_shows_import_progress_only_after_file_is_chosen(self):
         app = SimpleNamespace(_choose_path=Mock(return_value="course.szs"), _run_in_background=Mock())
         browser = SimpleNamespace(app=app, details=None, status=Mock(), _import_tags=Mock(return_value=""),
-                                  _start_import=Mock())
+                                  _start_import=Mock(), import_extensions=TrackBrowser.import_extensions)
         TrackBrowser._import(browser)
         browser.status.config.assert_called_once_with(text="Importing track...")
         browser._start_import.assert_called_once()

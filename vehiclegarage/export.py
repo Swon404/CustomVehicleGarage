@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
+from vehiclegarage import items as item_appearances
 from vehiclegarage import bmg, characters, lap_patch, textures, tracks, u8, yaz0
 from vehiclegarage.creations import SLOT_COUNT, Creation, slot_conflicts
 from vehiclegarage.disc import LAP_MODULE, KARTPARAM_ARCHIVES, MACHINE_PARA_PATH, kartparam_archives, localized_message_archives
@@ -211,7 +212,8 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
                   track_names: dict[int, str] | None = None,
                   character_files: list[tuple[str, bytes]] | None = None,
                   laps_enabled: bool = False,
-                  character_names: dict[int, str] | None = None) -> None:
+                  character_names: dict[int, str] | None = None,
+                  item_models: dict[str, bytes] | None = None) -> None:
     active = [c for c in creations if c.enabled]
     conflicts = slot_conflicts(active)
     if conflicts:
@@ -325,6 +327,21 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         finally:
             temp_path.unlink(missing_ok=True)
         outputs.append((archive, patched))
+    if item_models:
+        common = "Race/Common.szs"
+        existing = next((data for path, data in outputs if path == common), None)
+        source_path = cache_game / common
+        if existing is None and not source_path.is_file():
+            raise ValueError("Re-import game data to load Common.szs for item appearances")
+        patched_common = item_appearances.patch_common(existing if existing is not None else source_path.read_bytes(),
+                                            item_models, cancel.check)
+        outputs = [(path, data) for path, data in outputs if path != common]
+        outputs.append((common, patched_common))
+        if common not in archives:
+            archives.append(common)
+        for path, data in item_appearances.localized_outputs(cache_game, game_id, item_models, cancel.check):
+            outputs.append((path, data))
+            archives.append(path)
     outputs.extend(texture_files)
     outputs.extend(character_files)
     track_files = track_files or []
@@ -367,10 +384,11 @@ def build_mod(cache_game: Path, game_id: str, creations: list[Creation], out_roo
               track_names: dict[int, str] | None = None,
               character_files: list[tuple[str, bytes]] | None = None,
               laps_enabled: bool = False,
-              character_names: dict[int, str] | None = None) -> Path:
+              character_names: dict[int, str] | None = None,
+              item_models: dict[str, bytes] | None = None) -> Path:
     """Build and safely install into one output root."""
     install_mod(cache_game, game_id, creations, [out_root], progress, texture_dir, cancel, track_files, track_names,
-                character_files, laps_enabled, character_names)
+                character_files, laps_enabled, character_names, item_models)
     return out_root
 
 
@@ -381,7 +399,8 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
                 track_names: dict[int, str] | None = None,
                 character_files: list[tuple[str, bytes]] | None = None,
                 laps_enabled: bool = False,
-                character_names: dict[int, str] | None = None) -> list[Path]:
+                character_names: dict[int, str] | None = None,
+                item_models: dict[str, bytes] | None = None) -> list[Path]:
     """Prepare every target before replacing any existing installation."""
     cancel = cancel or BuildCancellation()
     if not targets:
@@ -409,7 +428,7 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
             target.mkdir(parents=True, exist_ok=True)
             stages.append(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".cvg-", dir=target))))
         _build_staged(cache_game, game_id, creations, stages[0], progress, texture_dir, cancel, track_files, track_names,
-                      character_files, laps_enabled, character_names)
+                      character_files, laps_enabled, character_names, item_models)
         for stage in stages[1:]:
             cancel.check()
             if progress:

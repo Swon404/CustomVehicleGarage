@@ -1,3 +1,4 @@
+from vehiclegarage.garages import Garages
 import argparse
 import json
 import tempfile
@@ -285,7 +286,7 @@ class GarageTests(unittest.TestCase):
                 _install_targets=lambda: [root / "out"], settings=settings,
                 use_riivolution=Mock(get=Mock(return_value=False)), use_sd_sync=Mock(get=Mock(return_value=False)),
                 use_custom=Mock(get=Mock(return_value=True)), custom_var=Mock(get=Mock(return_value=str(root / "out"))),
-                root_dir=root, cache=root / "cache", build_button=Mock(), play_button=Mock(),
+                root_dir=root, garages=Garages(root), cache=root / "cache", build_button=Mock(), play_button=Mock(),
                 cancel_build_button=Mock(), install_status=Mock(), progress=Mock(), events=Queue(),
                 _run_in_background=lambda work, done: done(work(), None),
             )

@@ -79,6 +79,11 @@ def localized_message_archives(game_id: str) -> list[str]:
     ]
 
 
+def localized_common_archives(game_id: str) -> list[str]:
+    validate_game_id(game_id)
+    return [f"Race/Common_{suffix}.szs" for suffix in LANGUAGE_SUFFIXES_BY_REGION[game_id[3]]]
+
+
 def find_dolphintool(extra_dirs: list[Path] | None = None) -> Path | None:
     """Look for DolphinTool.exe in the given folders (and their parents' siblings), common installs, and PATH."""
     candidates: list[Path] = []
@@ -166,7 +171,8 @@ def import_game(dolphintool: Path, disc: Path, cache: Path) -> str:
         shutil.rmtree(target)
     staging = cache / "_staging"
     localized_archives = localized_message_archives(game_id)
-    required_archives = [*kartparam_archives(game_id), *localized_archives, LAP_MODULE]
+    required_archives = [*kartparam_archives(game_id), *localized_archives,
+                         *localized_common_archives(game_id), LAP_MODULE]
     for archive in required_archives:
         if staging.exists():
             shutil.rmtree(staging)

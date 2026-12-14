@@ -1,6 +1,6 @@
 # Custom Vehicle Garage for Mario Kart Wii
 
-Create your own Mario Kart Wii vehicles and use them in Dolphin or on a Wii with Riivolution. You can also add community vehicle textures, character appearances and tracks.
+Create your own Mario Kart Wii vehicles and use them in Dolphin or on a Wii with Riivolution. You can also add community vehicle textures, character appearances, tracks and item appearances.
 
 [Download the latest Windows app](https://github.com/Swon404/CustomVehicleGarage/releases/latest/download/CustomVehicleGarage.exe)
 
@@ -29,7 +29,7 @@ US, European, Japanese and Korean game regions are supported. Korean users shoul
 3. The stock vehicle's name is filled in for you; change it if you like, adjust the stats and save. Hover over a stat for a description. You can enter exact values outside the slider range, but extreme values may behave unexpectedly.
 4. Include the vehicle in your garage's build. Only one creation can be active for each stock slot.
 
-You can keep separate setups using **Manage Garages**. Each garage remembers its vehicles and active track and character replacements; imported tracks and character packs, including their in-game names and track lap settings, are shared between garages. New garages start with stock tracks and characters, while duplicating a garage copies its selections. Existing garages retain their previous selections after upgrading. To try OnnY's 36 custom vehicles, select **OnnY's Custom Vehicles** on the Build & Install page; it uses the current garage's tracks and characters. Use **View Examples** and **Edit Garage Copy** to make your own editable copy.
+You can keep separate setups using **Manage Garages**. Each garage remembers its vehicles and active track, character and item replacements; imported tracks, character packs and item packs, including their in-game names and track lap settings, are shared between garages. New garages start with stock tracks, characters and items, while duplicating a garage copies its selections. Existing garages retain their previous selections after upgrading. To try OnnY's 36 custom vehicles, select **OnnY's Custom Vehicles** on the Build & Install page; it uses the current garage's tracks, characters and items. Use **View Examples** and **Edit Garage Copy** to make your own editable copy.
 
 ### 3. Add community creations (optional)
 
@@ -50,13 +50,38 @@ The browsers use the [Custom Mario Kart Wiiki](https://mkwiiki.org/) for their c
 
 To make your own creations, see [MKWii Advanced Editor](https://github.com/WiiListZ/mkwii-advanced-editor) for tracks, [RiiStudio](https://github.com/snailspeed3/RiiStudio) for 3D models and textures, and [MK Skin Studio](https://github.com/karps-games/mk-skin-studio) for character skins. These are separate tools, not included with this app; export compatible files before importing them here.
 
+### Item appearances
+
+**Item and shared-object appearances:** Open **My Items**, then **Browse Items**
+to search all 36 shared-model categories, item packs and race-effect packs on the
+Wiiki. Entries without download links remain visible and open their wiki page.
+The item-type filter distinguishes dropped and in-use models where the game uses
+separate files. For example, `item_killer.brres` is the dropped Bullet Bill;
+`kart_killer.brres` is its in-use appearance.
+
+Open the creator's download page, save the file, then choose **Import Downloaded
+File**. Loose BRRES files, `RKRace.breff`/`RKRace.breft`, SZS archives and ZIP/RAR
+packs are supported. Preserve the original subfile names. SZS imports extract
+only recognised appearance files; vehicle stats, item odds, gameplay code,
+menu icons, trophies and unrelated files are left out. If a pack contains
+conflicting alternative versions, extract the version you want first.
+
+Select a saved pack and choose **Activate**, then build again. Several packs can
+be active in each garage when they replace different subfiles. Activating an
+overlapping pack asks before deactivating conflicting packs. **Deactivate** switches off one saved pack; **Remove** removes an inactive pack from the shared library. **Restore Stock**
+clears that garage's appearance selection. Imported packs are shared, and garage
+duplication copies selections. Garage JSON exports do not include these packs or
+selections. Lakitu's lap and final-lap signs also patch language-specific archives;
+re-import game data on Setup if the build requests them. Community models,
+animations and effects still need in-game compatibility testing.
+
 ### 4. Build and play
 
 1. Open **Build & Install** and choose your garage or OnnY's collection.
 2. Choose **Build & Play in Dolphin**, or select an output folder and choose **Build & Install Mod**. For a Wii, select the SD card and use Riivolution.
 3. If starting Dolphin manually, right-click the game, choose **Start with Riivolution Patches...**, and enable Custom Vehicle Garage.
 
-Active characters and, when enabled, active tracks are included with the selected vehicles. Saving a creation alone does not install it: build again to apply changes. Building replaces the previous Custom Vehicle Garage mod at the selected destination. **Cancel Build** keeps the previous installation if used before final installation starts.
+Active character and item appearances and, when enabled, active tracks are included with the selected vehicles. Saving a creation alone does not install it: build again to apply changes. Building replaces the previous Custom Vehicle Garage mod at the selected destination. **Cancel Build** keeps the previous installation if used before final installation starts.
 
 ## Important limitations
 
@@ -69,7 +94,7 @@ Active characters and, when enabled, active tracks are included with the selecte
 
 ## Saving, sharing and updating
 
-On Windows, your creations and imported game data are stored under `%APPDATA%\CustomVehicleGarage`. Updating the app does not remove them. Garage exports contain vehicle stats and texture references only, **not** track or character selections, game files or texture archives; re-import missing textures on another PC. To remove an imported track or character, first restore stock in every garage using it.
+On Windows, your creations and imported game data are stored under `%APPDATA%\CustomVehicleGarage`. Updating the app does not remove them. Garage exports contain vehicle stats and texture references only, **not** track, character or item selections, game files or texture archives; re-import missing textures on another PC. To remove an imported track, character or item pack, first deactivate it in every garage using it.
 
 The app remembers the size and position of its windows and input prompts. If a monitor is disconnected, it moves saved windows back onto an available screen. File pickers and message boxes are controlled by your operating system.
 
