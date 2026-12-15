@@ -336,7 +336,8 @@ class Library:
         return result
 
 
-def patch_common(source: bytes, models: dict[str, bytes], check=lambda: None) -> bytes:
+def patch_common(source: bytes, models: dict[str, bytes], check=lambda: None,
+                 rules: dict | None = None) -> bytes:
     if not source.startswith(b"Yaz0") or int.from_bytes(source[4:8], "big") > textures.MAX_UNPACKED:
         raise ValueError("Invalid or oversized Common.szs")
     for name, data in models.items():
@@ -352,6 +353,10 @@ def patch_common(source: bytes, models: dict[str, bytes], check=lambda: None) ->
             replacements[matches[0]] = data
         check()
         raw = u8.replace_files(raw, replacements)
+        if rules is not None:
+            from vehiclegarage import item_rules
+            original = u8.read_file(raw, "ItemSlot.bin")
+            raw = u8.replace_file(raw, "ItemSlot.bin", item_rules.patch_slots(original, rules))
         if len(raw) > textures.MAX_UNPACKED:
             raise ValueError("Combined item models exceed the archive size limit")
         return yaz0.compress(raw, progress=lambda _fraction: check())

@@ -235,6 +235,7 @@ class PresetTests(unittest.TestCase):
             build_collection=Mock(get=Mock(return_value="onny")), library=Mock(),
             track_library=Mock(all=Mock(return_value=[])), include_tracks=Mock(get=Mock(return_value=False)),
             install_summary=Mock(), root_dir=Path("unused"),
+            garages=SimpleNamespace(item_rules=lambda: {"probabilities": {}, "timers": {}}),
         )
         GarageApp._refresh_install_summary(app)
         app.library.all.assert_not_called()
@@ -246,7 +247,8 @@ class PresetTests(unittest.TestCase):
             build_collection=Mock(get=Mock(return_value="garage")),
             track_library=Mock(all=Mock(return_value=[])), include_tracks=Mock(get=Mock(return_value=False)),
             library=Mock(all=Mock(return_value=[Creation("Excluded", enabled=False)])),
-            garages=SimpleNamespace(active_name="My Garage", fit_names=lambda: True),
+            garages=SimpleNamespace(active_name="My Garage", fit_names=lambda: True,
+                                    item_rules=lambda: {"probabilities": {}, "timers": {}}),
             install_summary=Mock(),
         )
         GarageApp._refresh_install_summary(app)

@@ -42,7 +42,8 @@ def build(args: argparse.Namespace) -> int:
                            character_files=character_library.outputs(saved_characters),
                            laps_enabled=tracks.needs_lap_patch(saved_tracks),
                            character_names=characters.active_game_names(saved_characters),
-                           item_models=items.Library(root).selected_models(garages))
+                           item_models=items.Library(root).selected_models(garages),
+                           item_rules=garages.item_rules())
     print(f"wrote mod to {out}")
     return 0
 

@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from vehiclegarage import bmg, characters, disc, dolphin, export, garages, items, presets, tracks, updater
+from vehiclegarage import bmg, characters, disc, dolphin, export, garages, item_rules, items, presets, tracks, updater
 from vehiclegarage.character_browser import CharacterBrowser, import_character_pack
 from vehiclegarage.creations import Creation, slot_conflicts
 from vehiclegarage.garage_library import GarageCharacters, GarageTracks
@@ -1193,6 +1193,8 @@ class GarageApp(tk.Tk):
         self._refresh_garage()
         self._refresh_tracks()
         self._refresh_characters()
+        if hasattr(self, "item_page"):
+            self.item_page.refresh()
         if hasattr(self, "install_summary"):
             self.build_collection.set("garage")
             self.fit_garage_names.set(self.garages.fit_names())
@@ -2305,6 +2307,10 @@ class GarageApp(tk.Tk):
         except (OSError, ValueError, TypeError) as err:
             track_summary = f"\nCould not read saved tracks: {err}"
         track_summary += "\nActive character and item appearances are included; manage them in My Characters and My Items."
+        try:
+            track_summary += "\n" + item_rules.summary(self.garages.item_rules())
+        except (OSError, ValueError) as err:
+            track_summary += f"\nCould not read item gameplay rules: {err}"
         if self.build_collection.get() == "onny":
             draft = "\nDevelopment draft will be used." if not OFFICIAL_RELEASE and (self.root_dir / presets.DRAFT_FILE).is_file() else ""
             self.install_summary.config(
@@ -2322,9 +2328,7 @@ class GarageApp(tk.Tk):
         else:
             lines = [
                 f"{self.garages.active_name}: no creations are included yet.",
-                ("Building will replace the installed mod with no vehicle changes."
-                 if self.include_tracks.get() and track_count else
-                 "Building will replace the installed mod with an empty one."),
+                "Building will replace the installed mod; active track, character and item changes are included.",
             ]
         if self.garages.fit_names():
             lines.append("Vehicle names may be shortened to fit your game.")
@@ -2522,6 +2526,11 @@ class GarageApp(tk.Tk):
         track_library = self.track_library
         character_library = self.character_library
         item_garage_id = self.garages.active_id
+        try:
+            item_gameplay = self.garages.item_rules(item_garage_id)
+        except (OSError, ValueError) as err:
+            messagebox.showerror("Item rules", str(err), parent=self)
+            return
         image = Path(self.settings.disc) if self.settings.disc else None
         tool = Path(self.settings.dolphintool) if self.settings.dolphintool else None
         exe = tool.with_name("Dolphin.exe") if tool else None
@@ -2577,7 +2586,7 @@ class GarageApp(tk.Tk):
                                         character_files=character_library.outputs(saved_characters),
                                         laps_enabled=tracks.needs_lap_patch(saved_tracks),
                                         character_names=characters.active_game_names(saved_characters),
-                                        item_models=item_models)
+                                        item_models=item_models, item_rules=item_gameplay)
             if play:
                 dolphin.launch_mod(exe, image, game, self.folders.riivolution, self.root_dir / "dolphin-launch.json")
             return result, shortened

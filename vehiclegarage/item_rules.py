@@ -1,0 +1,198 @@
+"""Per-garage item weights and narrowly verified original-game timer patches."""
+
+import hashlib
+import struct
+
+from vehiclegarage import u8, yaz0
+from vehiclegarage.disc import validate_game_id
+
+ITEM_NAMES = (
+    "Green Shell", "Red Shell", "Banana", "Fake Item Box", "Mushroom",
+    "Triple Mushrooms", "Bob-omb", "Blue Shell", "Lightning", "Star",
+    "Golden Mushroom", "Mega Mushroom", "Blooper", "POW Block",
+    "Thunder Cloud", "Bullet Bill", "Triple Green Shells", "Triple Red Shells",
+    "Triple Bananas",
+)
+TABLE_NAMES = (
+    "Grand Prix — human", "Grand Prix — CPU", "VS — human", "VS — CPU",
+    "Online VS", "Special item boxes", "Balloon Battle — human",
+    "Balloon Battle — CPU", "Coin Runners — human", "Coin Runners — CPU",
+    "Online Balloon Battle", "Online Coin Runners",
+)
+COLUMNS = (12, 12, 12, 12, 12, 16, 3, 3, 3, 3, 3, 3)
+TIMERS = {
+    "mushroom": ("Mushroom boost", 0x3A5308),
+    "golden": ("Golden Mushroom usable window", 0x293366),
+    "star": ("Star effect", 0x3A5298),
+    "mega": ("Mega Mushroom effect", 0x3A51A4),
+}
+# Investigated original RMCE01 StaticR.rel. Offsets are FILE offsets, not RAM
+# addresses. Other regions/revisions remain disabled until independently checked.
+TIMER_REVISIONS = {
+    "RMCE01": "1168107f8fdef27a356df76036db55afe4fbf7752606dbac991726701133a617",
+}
+
+
+def empty() -> dict:
+    return {"probabilities": {}, "timers": {}}
+
+
+def validate(rules: object) -> dict:
+    """Validate and copy a sparse, JSON-compatible ruleset."""
+    if (not isinstance(rules, dict) or rules.keys() != {"probabilities", "timers"}
+            or not isinstance(rules["probabilities"], dict) or not isinstance(rules["timers"], dict)):
+        raise ValueError("Invalid item rules")
+    result = empty()
+    for key, weights in rules["probabilities"].items():
+        if not isinstance(key, str):
+            raise ValueError("Invalid item probability column")
+        parts = key.split(":")
+        if len(parts) != 2 or not all(p.isascii() and p.isdecimal() for p in parts):
+            raise ValueError("Invalid item probability column")
+        table, column = map(int, parts)
+        if (key != f"{table}:{column}" or not 0 <= table < 12
+                or not 0 <= column < COLUMNS[table] or (table == 5 and column >= 12)):
+            raise ValueError("Unsupported item probability column")
+        if (not isinstance(weights, list) or len(weights) != 19
+                or any(type(w) is not int or not 0 <= w <= 255 for w in weights)
+                or not any(weights)):
+            raise ValueError("Item weights must be nineteen integers from 0 to 255, with a positive total")
+        if table >= 6 and weights[15]:
+            raise ValueError("Bullet Bill cannot be enabled in Battle without item-route support")
+        result["probabilities"][key] = weights.copy()
+    for key, frames in rules["timers"].items():
+        if key not in TIMERS or type(frames) is not int or not 1 <= frames <= 3600:
+            raise ValueError("Item timers must be whole frames from 1 to 3600")
+        result["timers"][key] = frames
+    return result
+
+
+def parse_slots(data: bytes) -> list[tuple[int, bytes]]:
+    if not data or data[0] != 12:
+        raise ValueError("Unrecognized ItemSlot.bin: expected twelve tables")
+    offset, tables = 1, []
+    for columns in COLUMNS:
+        end = offset + 2 + columns * 19
+        if end > len(data) or data[offset:offset + 2] != bytes([columns, 19]):
+            raise ValueError("Unrecognized or truncated ItemSlot.bin table")
+        tables.append((columns, data[offset + 2:end]))
+        offset = end
+    if offset != len(data):
+        raise ValueError("Unexpected trailing ItemSlot.bin data")
+    return tables
+
+
+def column_weights(tables: list[tuple[int, bytes]], table: int, column: int) -> list[int]:
+    columns, cells = tables[table]
+    if not 0 <= column < columns:
+        raise ValueError("Invalid item column")
+    return list(cells[column::columns])
+
+
+def game_weights(weights: list[int]) -> list[int]:
+    """Keep edited columns at the stock total, preserving enabled/disabled items.
+
+    Positive items receive at least one of the 200 units. Rounding is deterministic
+    and the same result is used by the preview and export. Stock data is untouched.
+    """
+    if (len(weights) != 19 or any(type(w) is not int or not 0 <= w <= 255 for w in weights)
+            or not any(weights)):
+        raise ValueError("Item weights must be nineteen integers from 0 to 255, with a positive total")
+    total = sum(weights)
+    result = [max(1, w * 200 // total) if w else 0 for w in weights]
+    while sum(result) < 200:
+        row = max((i for i, w in enumerate(weights) if w),
+                  key=lambda i: weights[i] * 200 - result[i] * total)
+        result[row] += 1
+    while sum(result) > 200:
+        row = max((i for i, w in enumerate(result) if w > 1),
+                  key=lambda i: result[i] * total - weights[i] * 200)
+        result[row] -= 1
+    return result
+
+
+def patch_slots(data: bytes, rules: dict) -> bytes:
+    rules = validate(rules)
+    tables = parse_slots(data)
+    result = bytearray(data)
+    starts, offset = [], 1
+    for columns, cells in tables:
+        starts.append(offset + 2)
+        offset += 2 + len(cells)
+    for key, weights in rules["probabilities"].items():
+        table, column = map(int, key.split(":"))
+        for row, weight in enumerate(game_weights(weights)):
+            result[starts[table] + row * COLUMNS[table] + column] = weight
+    return bytes(result)
+
+
+def stock_tables(szs: bytes) -> list[tuple[int, bytes]]:
+    return parse_slots(u8.read_file(yaz0.decompress(szs), "ItemSlot.bin"))
+
+
+def patch_common(szs: bytes, rules: dict, check=lambda: None) -> bytes:
+    rules = validate(rules)
+    if not rules["probabilities"]:
+        return szs
+    check()
+    raw = yaz0.decompress(szs)
+    original = u8.read_file(raw, "ItemSlot.bin")
+    patched = patch_slots(original, rules)
+    if patched == original:
+        return szs
+    check()
+    return yaz0.compress(u8.replace_file(raw, "ItemSlot.bin", patched), progress=lambda _fraction: check())
+
+
+def timer_defaults(module: bytes, game_id: str) -> dict[str, int]:
+    validate_game_id(game_id)
+    expected = TIMER_REVISIONS.get(game_id)
+    if expected is None or hashlib.sha256(module).hexdigest() != expected:
+        raise ValueError("Item timers require verified original US game data (RMCE01). "
+                         "Re-import the original game or restore stock item timers.")
+    if any((offset & ~3) + 4 > len(module) for _, offset in TIMERS.values()):
+        raise ValueError("Truncated item timer data")
+    return {key: struct.unpack_from(">H", module, offset)[0] for key, (_, offset) in TIMERS.items()}
+
+
+def timer_parts(module: bytes, game_id: str, rules: dict) -> list[tuple[str, int, bytes]]:
+    rules = validate(rules)
+    if not rules["timers"]:
+        return []
+    defaults = timer_defaults(module, game_id)
+    words = {}
+    for key, frames in sorted(rules["timers"].items()):
+        if frames == defaults[key]:
+            continue
+        offset = TIMERS[key][1]
+        # Riivolution and Dolphin discard the bottom two bits of file offsets.
+        # Golden's timer is the second half of a PowerPC instruction: a raw
+        # two-byte fragment would overwrite the opcode instead of the immediate.
+        start = offset & ~3
+        if start not in words:
+            words[start] = (bytearray(module[start:start + 4]), [])
+        data, keys = words[start]
+        struct.pack_into(">H", data, offset - start, frames)
+        keys.append(key)
+    return [(f"item-rules/{'-'.join(keys)}.bin", start, bytes(data))
+            for start, (data, keys) in sorted(words.items())]
+
+
+def check_parts(parts: list[tuple[str, int, bytes]]) -> None:
+    names = {}
+    previous_end = 0
+    for name, offset, data in sorted(parts, key=lambda part: part[1]):
+        if offset % 4:
+            raise ValueError("Executable file patches must start at a four-byte boundary")
+        if ((name in names and names[name] != data) or offset < previous_end or not data or offset < 0):
+            raise ValueError("Executable patches overlap or have duplicate output names")
+        # Existing lap relocations reuse an identical fragment at separate sites.
+        names[name] = data
+        previous_end = offset + len(data)
+
+
+def summary(rules: dict) -> str:
+    rules = validate(rules)
+    columns, timers = len(rules["probabilities"]), len(rules["timers"])
+    return (f"Item rules: {columns} custom probability column(s), {timers} custom timer(s)."
+            if columns or timers else "Item gameplay rules: stock.")

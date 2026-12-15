@@ -4,7 +4,8 @@ import urllib.parse
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from vehiclegarage import items, tracks
+from vehiclegarage import item_rules, items, tracks
+from vehiclegarage.item_rules_editor import ItemRulesEditor
 from vehiclegarage.track_browser import TrackBrowser
 
 
@@ -16,6 +17,12 @@ class ItemPage(ttk.Frame):
         ttk.Label(self, text="MY ITEMS", style="PageTitle.TLabel").pack(anchor="w")
         self.description = ttk.Label(self, style="Muted.TLabel", wraplength=850)
         self.description.pack(anchor="w", pady=8)
+        properties = ttk.Frame(self, style="App.TFrame")
+        properties.pack(fill="x", pady=4)
+        ttk.Button(properties, text="ITEM PROPERTIES", style="Secondary.TButton",
+                   command=self.properties).pack(side="left", padx=(0, 10))
+        self.rules_summary = ttk.Label(properties, style="Muted.TLabel")
+        self.rules_summary.pack(side="left")
         buttons = ttk.Frame(self, style="App.TFrame")
         buttons.pack(fill="x", pady=8)
         for label, action in (("BROWSE ITEMS", self.browse), ("IMPORT FILE", self.import_file),
@@ -37,7 +44,7 @@ class ItemPage(ttk.Frame):
         self.listing.pack(fill="both", expand=True)
         ttk.Label(self, text="Shared models, animations and race effects. "
                   "Activate several packs when they replace different files.\n"
-                  "Gameplay and icons stay stock. Build again to apply changes; lap signs may require a game re-import.",
+                  "Item Properties controls gameplay rules separately. Build again to apply changes; lap signs may require a game re-import.",
                   style="Muted.TLabel", wraplength=850).pack(anchor="w", pady=10)
         self.refresh()
 
@@ -45,6 +52,7 @@ class ItemPage(ttk.Frame):
         self.description.config(text=f"Garage: {self.app.garages.active_name}. "
                                 "Browse the Wiiki, download a model, then import its original filename, Common.szs or ZIP/RAR pack.")
         try:
+            self.rules_summary.config(text=item_rules.summary(self.app.garages.item_rules()))
             selection = self.app.garages.selections("items")
             selected = self.listing.selection()
             packs = self.library.all()
@@ -58,6 +66,19 @@ class ItemPage(ttk.Frame):
                 self.listing.selection_set(selected[0])
         except (OSError, ValueError) as err:
             messagebox.showerror("Item library", str(err), parent=self)
+
+    def properties(self):
+        if not self.app._require_stock():
+            return
+        try:
+            ItemRulesEditor(self.app, self._properties_saved)
+        except (OSError, ValueError, KeyError) as err:
+            messagebox.showerror("Item properties", f"Could not read original item data. Re-import the game on Setup.\n{err}", parent=self)
+
+    def _properties_saved(self):
+        self.refresh()
+        if hasattr(self.app, "install_summary"):
+            self.app._refresh_install_summary()
 
     def import_file(self, name=""):
         path = self.app._choose_path("item_import", is_file=True, parent=self, title="Import item appearance",

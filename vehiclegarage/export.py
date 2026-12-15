@@ -15,6 +15,7 @@ from vehiclegarage import items as item_appearances
 from vehiclegarage import bmg, characters, lap_patch, textures, tracks, u8, yaz0
 from vehiclegarage.creations import SLOT_COUNT, Creation, slot_conflicts
 from vehiclegarage.disc import LAP_MODULE, KARTPARAM_ARCHIVES, MACHINE_PARA_PATH, kartparam_archives, localized_message_archives
+from vehiclegarage import item_rules as gameplay
 from vehiclegarage.kartparam import KartParam
 from vehiclegarage.machinepara import MachinePara
 from vehiclegarage.stats import BARS
@@ -213,7 +214,9 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
                   character_files: list[tuple[str, bytes]] | None = None,
                   laps_enabled: bool = False,
                   character_names: dict[int, str] | None = None,
-                  item_models: dict[str, bytes] | None = None) -> None:
+                  item_models: dict[str, bytes] | None = None,
+                  item_rules: dict | None = None) -> None:
+    rules = gameplay.validate(item_rules if item_rules is not None else gameplay.empty())
     active = [c for c in creations if c.enabled]
     conflicts = slot_conflicts(active)
     if conflicts:
@@ -226,6 +229,12 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         if not module.is_file():
             raise ValueError("Re-import the game on the Setup page to enable custom lap counts")
         lap_parts = lap_patch.patch_parts(module.read_bytes(), game_id)
+    if rules["timers"]:
+        module = cache_game / LAP_MODULE
+        if not module.is_file():
+            raise ValueError("Re-import the game to load original item timer data")
+        lap_parts.extend(gameplay.timer_parts(module.read_bytes(), game_id, rules))
+    gameplay.check_parts(lap_parts)
 
     param_archives = kartparam_archives(game_id)
     available = [a for a in param_archives if (cache_game / a).is_file()]
@@ -333,8 +342,11 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         source_path = cache_game / common
         if existing is None and not source_path.is_file():
             raise ValueError("Re-import game data to load Common.szs for item appearances")
+        if progress:
+            progress("Packing item appearances and rules", 0.95)
         patched_common = item_appearances.patch_common(existing if existing is not None else source_path.read_bytes(),
-                                            item_models, cancel.check)
+                                            item_models, cancel.check,
+                                            rules=rules if rules["probabilities"] else None)
         outputs = [(path, data) for path, data in outputs if path != common]
         outputs.append((common, patched_common))
         if common not in archives:
@@ -342,6 +354,20 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         for path, data in item_appearances.localized_outputs(cache_game, game_id, item_models, cancel.check):
             outputs.append((path, data))
             archives.append(path)
+    if rules["probabilities"] and not item_models:
+        common = "Race/Common.szs"
+        existing = next((data for path, data in outputs if path == common), None)
+        source_path = cache_game / common
+        if existing is None and not source_path.is_file():
+            raise ValueError("Re-import game data to load item probabilities")
+        if progress:
+            progress("Packing item probabilities", 0.95)
+        patched = gameplay.patch_common(existing if existing is not None else source_path.read_bytes(),
+                                        rules, cancel.check)
+        outputs = [(path, data) for path, data in outputs if path != common]
+        outputs.append((common, patched))
+        if common not in archives:
+            archives.append(common)
     outputs.extend(texture_files)
     outputs.extend(character_files)
     track_files = track_files or []
@@ -385,10 +411,11 @@ def build_mod(cache_game: Path, game_id: str, creations: list[Creation], out_roo
               character_files: list[tuple[str, bytes]] | None = None,
               laps_enabled: bool = False,
               character_names: dict[int, str] | None = None,
-              item_models: dict[str, bytes] | None = None) -> Path:
+              item_models: dict[str, bytes] | None = None,
+              item_rules: dict | None = None) -> Path:
     """Build and safely install into one output root."""
     install_mod(cache_game, game_id, creations, [out_root], progress, texture_dir, cancel, track_files, track_names,
-                character_files, laps_enabled, character_names, item_models)
+                character_files, laps_enabled, character_names, item_models, item_rules)
     return out_root
 
 
@@ -400,7 +427,8 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
                 character_files: list[tuple[str, bytes]] | None = None,
                 laps_enabled: bool = False,
                 character_names: dict[int, str] | None = None,
-                item_models: dict[str, bytes] | None = None) -> list[Path]:
+                item_models: dict[str, bytes] | None = None,
+                item_rules: dict | None = None) -> list[Path]:
     """Prepare every target before replacing any existing installation."""
     cancel = cancel or BuildCancellation()
     if not targets:
@@ -428,7 +456,7 @@ def install_mod(cache_game: Path, game_id: str, creations: list[Creation], targe
             target.mkdir(parents=True, exist_ok=True)
             stages.append(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".cvg-", dir=target))))
         _build_staged(cache_game, game_id, creations, stages[0], progress, texture_dir, cancel, track_files, track_names,
-                      character_files, laps_enabled, character_names, item_models)
+                      character_files, laps_enabled, character_names, item_models, item_rules)
         for stage in stages[1:]:
             cancel.check()
             if progress:

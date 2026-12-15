@@ -1,0 +1,469 @@
+﻿{
+  "game_id": "RMCE01",
+  "scope": "Read-only inspection; sample edit only in memory; no gameplay test",
+  "item_slot": {
+    "size": 1811,
+    "sha256": "a0ff1c22bc0024e3746c6fb75538e512070d52aa72a65f7a2a27f24ab2c93175",
+    "tables": [
+      {
+        "index": 0,
+        "name": "GP human",
+        "columns": 12,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 1,
+        "name": "GP CPU",
+        "columns": 12,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 2,
+        "name": "VS human",
+        "columns": 12,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 3,
+        "name": "VS CPU",
+        "columns": 12,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 4,
+        "name": "Online VS human",
+        "columns": 12,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 5,
+        "name": "Special boxes",
+        "columns": 16,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          0,
+          0,
+          0,
+          0
+        ],
+        "all_zero_columns": [
+          12,
+          13,
+          14,
+          15
+        ]
+      },
+      {
+        "index": 6,
+        "name": "Balloon human",
+        "columns": 3,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 7,
+        "name": "Balloon CPU",
+        "columns": 3,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 8,
+        "name": "Coin human",
+        "columns": 3,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 9,
+        "name": "Coin CPU",
+        "columns": 3,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 10,
+        "name": "Online Balloon human",
+        "columns": 3,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      },
+      {
+        "index": 11,
+        "name": "Online Coin human",
+        "columns": 3,
+        "rows": 19,
+        "column_weight_totals": [
+          200,
+          200,
+          200
+        ],
+        "all_zero_columns": []
+      }
+    ]
+  },
+  "verification": {
+    "lossless_table_round_trip": true,
+    "two_cell_edit_and_archive_readback": true,
+    "other_archive_members_unchanged": true
+  },
+  "collision_tables": [
+    {
+      "name": "GeoHitTableItem.bin",
+      "bytes": 11628,
+      "objects": 316,
+      "fields_per_object": 15
+    },
+    {
+      "name": "GeoHitTableItemObj.bin",
+      "bytes": 11628,
+      "objects": 316,
+      "fields_per_object": 15
+    },
+    {
+      "name": "GeoHitTableKart.bin",
+      "bytes": 4676,
+      "objects": 316,
+      "fields_per_object": 4
+    },
+    {
+      "name": "GeoHitTableKartObj.bin",
+      "bytes": 4676,
+      "objects": 316,
+      "fields_per_object": 4
+    }
+  ],
+  "static_rel": {
+    "size": 4902804,
+    "sha256": "1168107f8fdef27a356df76036db55afe4fbf7752606dbac991726701133a617",
+    "us_template_checks": [
+      {
+        "name": "Banana",
+        "mode_file_offset": "0x394a44",
+        "object_id": 2,
+        "count": 1,
+        "use_mode": 1,
+        "matches_documentation": true
+      },
+      {
+        "name": "Triple Banana",
+        "mode_file_offset": "0x394a60",
+        "object_id": 2,
+        "count": 3,
+        "use_mode": 2,
+        "matches_documentation": true
+      },
+      {
+        "name": "Bob-omb",
+        "mode_file_offset": "0x394b5c",
+        "object_id": 9,
+        "count": 1,
+        "use_mode": 1,
+        "matches_documentation": true
+      },
+      {
+        "name": "Fake Item Box",
+        "mode_file_offset": "0x394dbc",
+        "object_id": 7,
+        "count": 1,
+        "use_mode": 1,
+        "matches_documentation": true
+      },
+      {
+        "name": "Mushroom",
+        "mode_file_offset": "0x394f50",
+        "object_id": 3,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Triple Mushroom",
+        "mode_file_offset": "0x394f6c",
+        "object_id": 3,
+        "count": 3,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Golden Mushroom",
+        "mode_file_offset": "0x394fa0",
+        "object_id": 12,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Red Shell",
+        "mode_file_offset": "0x394fdc",
+        "object_id": 1,
+        "count": 1,
+        "use_mode": 1,
+        "matches_documentation": true
+      },
+      {
+        "name": "Triple Red Shell",
+        "mode_file_offset": "0x394ff8",
+        "object_id": 1,
+        "count": 3,
+        "use_mode": 3,
+        "matches_documentation": true
+      },
+      {
+        "name": "Blue Shell",
+        "mode_file_offset": "0x3950f4",
+        "object_id": 5,
+        "count": 1,
+        "use_mode": 1,
+        "matches_documentation": true
+      },
+      {
+        "name": "Green Shell",
+        "mode_file_offset": "0x3952e4",
+        "object_id": 0,
+        "count": 1,
+        "use_mode": 1,
+        "matches_documentation": true
+      },
+      {
+        "name": "Triple Green Shell",
+        "mode_file_offset": "0x395300",
+        "object_id": 0,
+        "count": 3,
+        "use_mode": 3,
+        "matches_documentation": true
+      },
+      {
+        "name": "Star",
+        "mode_file_offset": "0x395528",
+        "object_id": 4,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Lightning",
+        "mode_file_offset": "0x3955d8",
+        "object_id": 6,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Blooper",
+        "mode_file_offset": "0x396e10",
+        "object_id": 10,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Mega Mushroom",
+        "mode_file_offset": "0x396ed0",
+        "object_id": 8,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Bullet Bill",
+        "mode_file_offset": "0x396e88",
+        "object_id": 13,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "Thunder Cloud",
+        "mode_file_offset": "0x396f0c",
+        "object_id": 14,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      },
+      {
+        "name": "POW",
+        "mode_file_offset": "0x39709c",
+        "object_id": 11,
+        "count": 1,
+        "use_mode": 0,
+        "matches_documentation": true
+      }
+    ],
+    "matches_investigated_us_revision": true,
+    "observed_constants": [
+      {
+        "name": "Mushroom boost frames",
+        "file_offset": "0x3a5308",
+        "storage": "big-endian u16",
+        "value": 90
+      },
+      {
+        "name": "Star frames",
+        "file_offset": "0x3a5298",
+        "storage": "big-endian u16",
+        "value": 450
+      },
+      {
+        "name": "Mega Mushroom frames",
+        "file_offset": "0x3a51a4",
+        "storage": "big-endian u16",
+        "value": 450
+      },
+      {
+        "name": "Blooper character ink frames",
+        "file_offset": "0x3a5394",
+        "storage": "big-endian u16",
+        "value": 450
+      },
+      {
+        "name": "Golden Mushroom usable frames",
+        "file_offset": "0x293366",
+        "storage": "big-endian u16",
+        "value": 450
+      },
+      {
+        "name": "Bullet Bill landing speed",
+        "file_offset": "0x3a51d4",
+        "storage": "big-endian float32",
+        "value": 120.0
+      },
+      {
+        "name": "Bullet Bill normal speed",
+        "file_offset": "0x3a51d8",
+        "storage": "big-endian float32",
+        "value": 145.0
+      },
+      {
+        "name": "Green Shell deployment speed",
+        "file_offset": "0x395384",
+        "storage": "big-endian float32",
+        "value": 85.0
+      },
+      {
+        "name": "Green Shell second speed constant",
+        "file_offset": "0x395388",
+        "storage": "big-endian float32",
+        "value": 105.0
+      },
+      {
+        "name": "Fake Item Box hitbox constant",
+        "file_offset": "0x394e04",
+        "storage": "big-endian float32",
+        "value": 58.0
+      }
+    ]
+  }
+}

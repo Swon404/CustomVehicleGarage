@@ -12,7 +12,7 @@ import uuid
 from dataclasses import replace
 from pathlib import Path
 
-from vehiclegarage import bmg
+from vehiclegarage import bmg, item_rules
 from vehiclegarage.creations import Creation, Library
 from vehiclegarage.kartparam import FIELD_INDEX, _INT_FIELDS
 from vehiclegarage.settings import library_dir
@@ -270,6 +270,7 @@ class Garages:
         validated = [_validate_creation(item.to_json()) for item in items]
         source = self.selections("tracks", copy_from) if copy_from is not None else {}
         characters = self.selections("characters", copy_from) if copy_from is not None else {}
+        copied_rules = self.item_rules(copy_from) if copy_from is not None else item_rules.empty()
         self.folder.mkdir(parents=True, exist_ok=True)
         garage_id = uuid.uuid4().hex
         destination = self.folder / garage_id
@@ -288,6 +289,10 @@ class Garages:
                     if copied:
                         selections[garage_id] = copied.copy()
                         _write_json(self.root / "item-selections.json", selections)
+                    if copied_rules != item_rules.empty():
+                        rules_data = self._rules_data()
+                        rules_data["garages"][garage_id] = copied_rules
+                        _write_json(self.root / "item-rules.json", rules_data)
             self._save({**self._data, "garages": [*self._data["garages"], {
                 "id": garage_id, "name": name, "fit_names": fit_names, "tracks": source, "characters": characters,
             }]})
@@ -377,6 +382,41 @@ class Garages:
                 raise ValueError("The item selection changed. Please try again.")
             data[garage_id] = selected.copy()
             _write_json(self.root / "item-selections.json", data)
+
+    def _rules_data(self) -> dict:
+        path = self.root / "item-rules.json"
+        if not path.exists():
+            return {"version": 1, "garages": {}}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or data.keys() != {"version", "garages"}
+                or type(data["version"]) is not int or data["version"] != 1
+                or not isinstance(data["garages"], dict)):
+            raise ValueError("Invalid saved item rules")
+        for ident, rules in data["garages"].items():
+            if not isinstance(ident, str) or (ident != "default" and not _ID.fullmatch(ident)):
+                raise ValueError("Invalid garage in saved item rules")
+            item_rules.validate(rules)
+        return data
+
+    def item_rules(self, garage_id: str | None = None) -> dict:
+        garage_id = garage_id or self.active_id
+        self.name(garage_id)
+        with self.lock:
+            return item_rules.validate(self._rules_data()["garages"].get(garage_id, item_rules.empty()))
+
+    def replace_item_rules(self, garage_id: str, expected: dict, rules: dict) -> None:
+        rules = item_rules.validate(rules)
+        with self.lock:
+            self.name(garage_id)
+            data = self._rules_data()
+            current = data["garages"].get(garage_id, item_rules.empty())
+            if current != expected:
+                raise ValueError("Item rules changed while editing. Reopen Item Properties and try again.")
+            if rules == item_rules.empty():
+                data["garages"].pop(garage_id, None)
+            else:
+                data["garages"][garage_id] = rules
+            _write_json(self.root / "item-rules.json", data)
 
     def garages_using(self, kind: str, item_id: str) -> list[str]:
         with self.lock:

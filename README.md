@@ -75,6 +75,39 @@ selections. Lakitu's lap and final-lap signs also patch language-specific archiv
 re-import game data on Setup if the build requests them. Community models,
 animations and effects still need in-game compatibility testing.
 
+### Item properties
+
+Open **My Items → Item Properties** to edit the active garage's item-selection
+weights and effect timers. Choose a mode and position/score band, then set weights
+from 0–255 for the 19 inventory items. Edited columns are converted to the stock
+total of 200, so five equally weighted items each receive 40 units (20%). Shares
+use 0.5% steps, and every enabled item retains at least one unit. The displayed
+shares are before the game's eligibility, cooldown and capacity checks. An active column needs a positive
+total. Unused special-box columns remain unchanged; Bullet Bill cannot be enabled
+in Battle because arenas can lack item routes.
+
+For race tables, choose a position and then **All positions** to use its current
+weights as the starting point. Slider and numeric edits then apply to all 12
+positions in that table when you save. Other tables keep their own settings.
+**Restore All Positions** restores each position's own stock weights.
+
+The timer tab controls Mushroom boost length, the Golden Mushroom usable window,
+Star duration and Mega Mushroom duration, in whole frames (60 frames per second).
+Timers currently require the verified original US `RMCE01` game revision; other
+regions and modified modules are rejected for timer edits. Probability editing
+does not require that timer revision. Existing original game data stays unchanged.
+
+If an older build froze after changing the Golden Mushroom timer, rebuild with
+the current app. A corrected file-patch alignment preserves the game instruction
+containing that timer; both short and long overrides were affected in older builds.
+
+Choose **Save**, then build again. Rules are independent of appearance packs and
+are copied when duplicating a garage. **Restore This Column**, **Restore Stock
+Timers** and **Restore All Stock** reset the corresponding overrides after saving
+and rebuilding. Garage JSON transfers currently contain vehicle settings only,
+so they do not transfer item rules. Modified gameplay still needs in-game testing;
+online rules require matching setups and compatibility checks.
+
 ### 4. Build and play
 
 1. Open **Build & Install** and choose your garage or OnnY's collection.
