@@ -759,7 +759,7 @@ class GarageApp(tk.Tk):
             value = StringDialog(
                 self, self.window_positions, "track_name", "In-game track name",
                 "Name to show in the game when this track is active.\n"
-                "Leave blank to keep the stock name. Long names may not fit and will stop the build.",
+                "Leave blank to keep the stock name. Long names are shortened automatically when building.",
                 item.game_name,
             ).result
             if value is not None:
@@ -2584,8 +2584,8 @@ class GarageApp(tk.Tk):
         self.install_status.config(text="Building...")
 
         def progress(message: str, fraction: float) -> None:
-            if message.startswith("Shortened character names: "):
-                shortened_character_names.append(message)
+            if message.startswith(("Shortened character names: ", "Shortened track names: ")):
+                shortened_menu_names.append(message)
             def update():
                 self.progress.config(value=fraction * 100)
                 self.install_status.config(text=message)
@@ -2593,7 +2593,7 @@ class GarageApp(tk.Tk):
                     self.cancel_build_button.state(["disabled"])
             self.events.put(update)
 
-        shortened_character_names: list[str] = []
+        shortened_menu_names: list[str] = []
 
         def work():
             cancel.check()
@@ -2641,8 +2641,8 @@ class GarageApp(tk.Tk):
                 prefix = "Launched Dolphin. Installed into:\n" if play else "Done. Installed into:\n"
                 targets_done, shortened = result
                 names = "\nShortened vehicle names: " + ", ".join(shortened) if shortened else ""
-                if shortened_character_names:
-                    names += "\n" + "\n".join(shortened_character_names)
+                if shortened_menu_names:
+                    names += "\n" + "\n".join(shortened_menu_names)
                 self.install_status.config(text=prefix + "\n".join(str(p) for p in targets_done) + names)
 
         self._run_in_background(work, done)

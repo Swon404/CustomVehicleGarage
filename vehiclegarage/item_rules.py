@@ -39,10 +39,18 @@ def empty() -> dict:
 
 def validate(rules: object) -> dict:
     """Validate and copy a sparse, JSON-compatible ruleset."""
-    if (not isinstance(rules, dict) or rules.keys() != {"probabilities", "timers"}
+    if (not isinstance(rules, dict) or not {"probabilities", "timers"} <= rules.keys()
+            or not rules.keys() <= {"probabilities", "timers", "equal_tables"}
             or not isinstance(rules["probabilities"], dict) or not isinstance(rules["timers"], dict)):
         raise ValueError("Invalid item rules")
     result = empty()
+    equal_tables = rules.get("equal_tables", [])
+    if (not isinstance(equal_tables, list)
+            or any(type(table) is not int or not 0 <= table < len(TABLE_NAMES) for table in equal_tables)
+            or len(set(equal_tables)) != len(equal_tables)):
+        raise ValueError("Invalid equal-probability tables")
+    if equal_tables:
+        result["equal_tables"] = sorted(equal_tables)
     for key, weights in rules["probabilities"].items():
         if not isinstance(key, str):
             raise ValueError("Invalid item probability column")
@@ -98,6 +106,11 @@ def game_weights(weights: list[int]) -> list[int]:
     if (len(weights) != 19 or any(type(w) is not int or not 0 <= w <= 255 for w in weights)
             or not any(weights)):
         raise ValueError("Item weights must be nineteen integers from 0 to 255, with a positive total")
+    return _balanced_weights(weights)
+
+
+def _balanced_weights(weights: list[int]) -> list[int]:
+    """Normalize positive integer weights, including totals pooled across positions."""
     total = sum(weights)
     result = [max(1, w * 200 // total) if w else 0 for w in weights]
     while sum(result) < 200:
@@ -119,7 +132,12 @@ def editable_columns(table: int) -> range:
 
 def set_item_enabled(tables: list[tuple[int, bytes]], rules: dict, table: int,
                      row: int, enabled: bool) -> dict:
-    """Switch one item across a table; enabling restores its original weights."""
+    """Rebalance a table's enabled items using stock position profiles.
+
+    Positions with no stock chance for any selected item use their pooled stock
+    weights across this table. Never leave a playable column empty. Manual-only
+    items without a stock profile use their current weights as the profile.
+    """
     columns = editable_columns(table)
     if type(row) is not int or not 0 <= row < len(ITEM_NAMES) or type(enabled) is not bool:
         raise ValueError("Invalid item switch")
@@ -127,17 +145,133 @@ def set_item_enabled(tables: list[tuple[int, bytes]], rules: dict, table: int,
     stock = [column_weights(tables, table, column) for column in columns]
     if enabled and (not any(weights[row] for weights in stock) or (table >= 6 and row == 15)):
         raise ValueError(f"{ITEM_NAMES[row]} has no stock probability in this table")
-    for column, original in zip(columns, stock):
+    current = [candidate["probabilities"].get(f"{table}:{column}", original)
+               for column, original in zip(columns, stock)]
+    selected = [any(weights[item] for weights in current) for item in range(len(ITEM_NAMES))]
+    selected[row] = enabled
+    if not any(selected):
+        raise ValueError("Keep at least one item switched on in this table.")
+    return _rebalance_table(tables, candidate, table, selected)
+
+
+def _rebalance_table(tables: list[tuple[int, bytes]], candidate: dict, table: int,
+                     selected: list[bool]) -> dict:
+    columns = editable_columns(table)
+    stock = [column_weights(tables, table, column) for column in columns]
+    current = [candidate["probabilities"].get(f"{table}:{column}", original)
+               for column, original in zip(columns, stock)]
+    stock_totals = [sum(original[item] for original in stock) for item in range(len(ITEM_NAMES))]
+    profiles = [[weights[item] if stock_totals[item] else existing[item]
+                 for item in range(len(ITEM_NAMES))]
+                for weights, existing in zip(stock, current)]
+    pooled = [sum(weights[item] for weights in profiles) if selected[item] else 0
+              for item in range(len(ITEM_NAMES))]
+    for column, original, profile in zip(columns, stock, profiles):
         key = f"{table}:{column}"
-        weights = candidate["probabilities"].get(key, original).copy()
-        weights[row] = original[row] if enabled else 0
-        if not any(weights):
-            label = f"position {column + 1}" if table < 5 else f"column {column + 1}"
-            raise ValueError(f"Keep at least one available item in {label}. Enable another item first.")
+        weights = ([int(on) for on in selected] if table in candidate.get("equal_tables", []) else
+                   [weight if selected[item] else 0 for item, weight in enumerate(profile)])
+        weights = _balanced_weights(weights if any(weights) else pooled)
         if weights == original:
             candidate["probabilities"].pop(key, None)
         else:
             candidate["probabilities"][key] = weights
+    return validate(candidate)
+
+
+def set_equal_probabilities(tables: list[tuple[int, bytes]], rules: dict, table: int | None,
+                            enabled: bool) -> dict:
+    """Remember equal/stock balancing for one table or all tables and apply it now."""
+    if type(enabled) is not bool:
+        raise ValueError("Invalid equal-probability setting")
+    targets = range(len(TABLE_NAMES)) if table is None else (table,)
+    candidate = validate(rules)
+    equal_tables = set(candidate.get("equal_tables", []))
+    for target in targets:
+        columns = editable_columns(target)
+        if enabled:
+            equal_tables.add(target)
+        else:
+            equal_tables.discard(target)
+        if equal_tables:
+            candidate["equal_tables"] = sorted(equal_tables)
+        else:
+            candidate.pop("equal_tables", None)
+        selected = [any(candidate["probabilities"].get(f"{target}:{column}",
+                        column_weights(tables, target, column))[item] for column in columns)
+                    for item in range(len(ITEM_NAMES))]
+        candidate = _rebalance_table(tables, candidate, target, selected)
+    return validate(candidate)
+
+
+def switch_states(tables: list[tuple[int, bytes]], rules: dict, table: int | None) -> list[str]:
+    """Summarize switches across one table, or all supported tables for None."""
+    rules = validate(rules)
+    targets = range(len(TABLE_NAMES)) if table is None else (table,)
+    states = [[] for _ in ITEM_NAMES]
+    for target in targets:
+        columns = editable_columns(target)
+        stock = [column_weights(tables, target, c) for c in columns]
+        current = [rules["probabilities"].get(f"{target}:{c}", original)
+                   for c, original in zip(columns, stock)]
+        for row in range(len(ITEM_NAMES)):
+            enabled = any(weights[row] for weights in current)
+            available = any(weights[row] for weights in stock) and not (target >= 6 and row == 15)
+            if enabled or available:
+                states[row].append(enabled)
+    return ["UNAVAILABLE" if not values else "ON" if all(values) else
+            "MIXED" if any(values) else "OFF" for values in states]
+
+
+def set_item_enabled_all(tables: list[tuple[int, bytes]], rules: dict, row: int, enabled: bool) -> dict:
+    """Apply a switch atomically, filling empty tables from the global selection."""
+    if type(row) is not int or not 0 <= row < len(ITEM_NAMES) or type(enabled) is not bool:
+        raise ValueError("Invalid item switch")
+    candidate = validate(rules)
+    stock_totals = [0] * len(ITEM_NAMES)
+    current_totals = [0] * len(ITEM_NAMES)
+    for table in range(len(TABLE_NAMES)):
+        for column in editable_columns(table):
+            original = column_weights(tables, table, column)
+            current = candidate["probabilities"].get(f"{table}:{column}", original)
+            for item in range(len(ITEM_NAMES)):
+                stock_totals[item] += original[item]
+                current_totals[item] += current[item]
+    selected = [bool(weight) for weight in current_totals]
+    selected[row] = enabled
+    fallback = [(stock or current) if selected[item] else 0
+                for item, (stock, current) in enumerate(zip(stock_totals, current_totals))]
+    applied = False
+    for table in range(len(TABLE_NAMES)):
+        columns = editable_columns(table)
+        available = (any(column_weights(tables, table, c)[row] for c in columns)
+                     and not (table >= 6 and row == 15))
+        current = any(candidate["probabilities"].get(f"{table}:{c}",
+                      column_weights(tables, table, c))[row] for c in columns)
+        if (enabled and available) or (not enabled and current):
+            has_other = any(any(weight for item, weight in enumerate(
+                candidate["probabilities"].get(f"{table}:{c}", column_weights(tables, table, c)))
+                if item != row) for c in columns)
+            if not enabled and not has_other:
+                weights = fallback.copy()
+                if table >= 6:
+                    weights[15] = 0
+                if not any(weights):
+                    note = " Bullet Bill cannot be used in Battle." if table >= 6 and fallback[15] else ""
+                    raise ValueError(f"{TABLE_NAMES[table]}: Keep at least one supported item switched on.{note}")
+                if table in candidate.get("equal_tables", []):
+                    weights = [int(bool(weight)) for weight in weights]
+                weights = _balanced_weights(weights)
+                for column in columns:
+                    key = f"{table}:{column}"
+                    if weights == column_weights(tables, table, column):
+                        candidate["probabilities"].pop(key, None)
+                    else:
+                        candidate["probabilities"][key] = weights.copy()
+            else:
+                candidate = set_item_enabled(tables, candidate, table, row, enabled)
+            applied = True
+    if enabled and not applied:
+        raise ValueError(f"{ITEM_NAMES[row]} has no stock probability in any table")
     return validate(candidate)
 
 

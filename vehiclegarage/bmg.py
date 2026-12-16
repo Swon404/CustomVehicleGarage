@@ -143,7 +143,7 @@ def vehicle_name_capacities(data: bytes) -> list[int]:
     return capacities
 
 
-def message_name_capacities(data: bytes, message_ids: list[int]) -> dict[int, int]:
+def message_name_capacities(data: bytes, message_ids: list[int], label: str = "character") -> dict[int, int]:
     offsets_by_id, pool_offsets, _pool_start, pool_size = _layout(data)
     limits = {
         offset: pool_offsets[index + 1] if index + 1 < len(pool_offsets) else pool_size
@@ -152,7 +152,7 @@ def message_name_capacities(data: bytes, message_ids: list[int]) -> dict[int, in
     capacities = {}
     for message_id in message_ids:
         if message_id not in offsets_by_id:
-            raise ValueError(f"BMG does not contain character-name message {message_id}")
+            raise ValueError(f"BMG does not contain {label}-name message {message_id}")
         offset = offsets_by_id[message_id]
         capacities[message_id] = max(0, (limits[offset] - offset) // 2 - 1)
     return capacities

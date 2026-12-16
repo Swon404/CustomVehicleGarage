@@ -14,6 +14,7 @@ from vehiclegarage import export, item_rules, u8, yaz0
 from vehiclegarage.creations import Creation
 from vehiclegarage.disc import kartparam_archives
 from vehiclegarage.garages import Garages
+from vehiclegarage.settings import Settings
 from vehiclegarage.vehicles import VEHICLES
 
 
@@ -30,6 +31,32 @@ def custom_rules():
     rules = item_rules.empty()
     rules["probabilities"]["0:0"] = [100, 100] + [0] * 17
     return rules
+
+
+def switch_slots():
+    data = bytearray([12])
+    for table, columns in enumerate(item_rules.COLUMNS):
+        data.extend([columns, 19])
+        weights = ([80, 80, 20] + [0] * 12 + [20] + [0] * 3 if table < 6 else
+                   [120, 80] + [0] * 17)
+        for weight in weights:
+            data.extend(weight if column in item_rules.editable_columns(table) else 0
+                        for column in range(columns))
+    return bytes(data)
+
+
+def limited_switch_slots():
+    """Golden is the sole stock item for special boxes; triples cover other modes."""
+    data = bytearray([12])
+    for table, columns in enumerate(item_rules.COLUMNS):
+        data.extend([columns, 19])
+        weights = [0] * 19
+        weights[10] = 200 if table == 5 else 100 if table < 5 else 0
+        weights[16] = 0 if table == 5 else 100 if table < 5 else 200
+        for weight in weights:
+            data.extend(weight if column in item_rules.editable_columns(table) else 0
+                        for column in range(columns))
+    return bytes(data)
 
 
 @contextmanager
@@ -174,7 +201,7 @@ class ItemRuleTests(unittest.TestCase):
             self.assertEqual(parts, [('item-rules/golden-star.bin', 4, struct.pack('>HH', 900, 1200))])
             item_rules.check_parts(parts)
 
-    def test_item_switches_zero_every_position_and_restore_stock_instead_of_previous_values(self):
+    def test_item_switches_rebalance_from_stock_and_preserve_other_tables_and_timers(self):
         original = bytearray(slots())
         for table, columns in enumerate(item_rules.COLUMNS):
             start = 1 + sum(2 + count * 19 for count in item_rules.COLUMNS[:table]) + 2
@@ -196,23 +223,67 @@ class ItemRuleTests(unittest.TestCase):
             self.assertEqual(initial, snapshot)
             restored = item_rules.set_item_enabled(tables, off, table, 0, True)
             for column in item_rules.editable_columns(table):
-                expected = initial['probabilities'].get(f'{table}:{column}',
-                           item_rules.column_weights(tables, table, column)).copy()
-                expected[0] = 100
+                expected = item_rules.column_weights(tables, table, column)
+                if table == 0 and column == 3:
+                    # A manually enabled item without a stock profile retains
+                    # its current profile; stock-backed items use stock again.
+                    expected[2] = 100
+                expected = item_rules.game_weights(expected)
                 actual = restored['probabilities'].get(f'{table}:{column}',
                          item_rules.column_weights(tables, table, column))
                 self.assertEqual(actual, expected)
             self.assertEqual(restored['timers'], {'star': 900})
+            self.assertEqual({key: value for key, value in off['probabilities'].items()
+                              if not key.startswith(f'{table}:')},
+                             {key: value for key, value in initial['probabilities'].items()
+                              if not key.startswith(f'{table}:')})
             if table == 5:
                 for column in range(12, 16):
                     self.assertNotIn(f'5:{column}', off['probabilities'])
                     self.assertEqual(item_rules.column_weights(parsed, 5, column), [0] * 19)
         off = item_rules.set_item_enabled(tables, initial, 0, 0, False)
         restored = item_rules.set_item_enabled(tables, off, 0, 0, True)
-        self.assertEqual(restored['probabilities']['0:3'][:3], [100, 60, 100])
+        self.assertEqual(restored['probabilities']['0:3'][:3], [67, 67, 66])
         self.assertEqual(set(restored['probabilities']), {'0:3'})
 
-    def test_item_switch_cannot_clear_a_position_or_enable_unavailable_items(self):
+    def test_switches_fill_empty_positions_from_pooled_stock_and_allow_one_item(self):
+        original = bytearray(slots())
+        for table, count in enumerate(item_rules.COLUMNS):
+            start = 1 + sum(2 + n * 19 for n in item_rules.COLUMNS[:table]) + 2
+            columns = item_rules.editable_columns(table)
+            split = len(columns) // 2
+            for column in columns:
+                original[start + column] = 120 if column < split else 0
+                original[start + count + column] = 80 if column < split else 0
+                original[start + count * 2 + column] = 0 if column < split else 200
+        original = bytes(original)
+        tables = item_rules.parse_slots(original)
+        for table in range(12):
+            with self.subTest(table=table):
+                off = item_rules.set_item_enabled(tables, item_rules.empty(), table, 2, False)
+                parsed = item_rules.parse_slots(item_rules.patch_slots(original, off))
+                for column in item_rules.editable_columns(table):
+                    self.assertEqual(item_rules.column_weights(parsed, table, column),
+                                     [120, 80] + [0] * 17)
+                one = item_rules.set_item_enabled(tables, off, table, 1, False)
+                parsed = item_rules.parse_slots(item_rules.patch_slots(original, one))
+                for column in item_rules.editable_columns(table):
+                    self.assertEqual(item_rules.column_weights(parsed, table, column),
+                                     [200] + [0] * 18)
+                snapshot = item_rules.validate(one)
+                with self.assertRaisesRegex(ValueError, 'Keep at least one item switched on'):
+                    item_rules.set_item_enabled(tables, one, table, 0, False)
+                self.assertEqual(one, snapshot)
+                # The same selected set must give the same result regardless
+                # of switch order or temporary fallback probabilities.
+                other = item_rules.set_item_enabled(tables, item_rules.empty(), table, 1, False)
+                other = item_rules.set_item_enabled(tables, other, table, 2, False)
+                self.assertEqual(other, one)
+                restored = item_rules.set_item_enabled(tables, one, table, 1, True)
+                restored = item_rules.set_item_enabled(tables, restored, table, 2, True)
+                self.assertEqual(restored, item_rules.empty())
+
+    def test_item_switch_cannot_clear_whole_table_or_enable_unavailable_items(self):
         tables = item_rules.parse_slots(slots())
         original = item_rules.empty()
         with self.assertRaisesRegex(ValueError, 'Keep at least one'):
@@ -223,6 +294,173 @@ class ItemRuleTests(unittest.TestCase):
         for table, row in ((12, 0), (0, 19), (True, 0), (0, True)):
             with self.assertRaises(ValueError):
                 item_rules.set_item_enabled(tables, original, table, row, False)
+
+    def test_all_mode_switches_balance_each_table_and_report_mixed_states(self):
+        original = switch_slots()
+        tables = item_rules.parse_slots(original)
+        rules = item_rules.empty()
+        rules['timers']['star'] = 900
+        mixed = item_rules.set_item_enabled(tables, rules, 0, 0, False)
+        self.assertEqual(item_rules.switch_states(tables, mixed, None)[0], 'MIXED')
+        self.assertEqual(item_rules.switch_states(tables, mixed, 0)[0], 'OFF')
+        restored = item_rules.set_item_enabled_all(tables, mixed, 0, True)
+        self.assertEqual(restored, rules)
+        off = item_rules.set_item_enabled_all(tables, restored, 0, False)
+        self.assertEqual(item_rules.switch_states(tables, off, None)[0], 'OFF')
+        parsed = item_rules.parse_slots(item_rules.patch_slots(original, off))
+        for table in range(12):
+            for column in item_rules.editable_columns(table):
+                actual = item_rules.column_weights(parsed, table, column)
+                expected = item_rules.column_weights(tables, table, column)
+                expected[0] = 0
+                self.assertEqual(actual, item_rules.game_weights(expected))
+        for column in range(12, 16):
+            self.assertEqual(item_rules.column_weights(parsed, 5, column), [0] * 19)
+        self.assertEqual(off['timers'], rules['timers'])
+        self.assertEqual(rules['probabilities'], {})
+        self.assertEqual(item_rules.set_item_enabled_all(tables, off, 0, True), rules)
+
+    def test_all_mode_switches_skip_unsupported_items_and_preserve_battle(self):
+        tables = item_rules.parse_slots(switch_slots())
+        rules = item_rules.empty()
+        rules['probabilities']['6:1'] = [50, 150] + [0] * 17
+        off = item_rules.set_item_enabled_all(tables, rules, 15, False)
+        self.assertEqual(item_rules.switch_states(tables, off, None)[15], 'OFF')
+        self.assertEqual(item_rules.switch_states(tables, off, 6)[15], 'UNAVAILABLE')
+        restored = item_rules.set_item_enabled_all(tables, off, 15, True)
+        self.assertEqual(item_rules.switch_states(tables, restored, None)[15], 'ON')
+        self.assertEqual(restored, rules)
+        self.assertEqual(item_rules.switch_states(tables, rules, None)[18], 'UNAVAILABLE')
+        with self.assertRaisesRegex(ValueError, 'no stock probability in any table'):
+            item_rules.set_item_enabled_all(tables, rules, 18, True)
+        for row, enabled in ((True, True), (19, False), (0, 1)):
+            with self.assertRaisesRegex(ValueError, 'Invalid item switch'):
+                item_rules.set_item_enabled_all(tables, rules, row, enabled)
+
+    def test_all_mode_switch_failure_is_atomic_and_names_the_blocking_mode(self):
+        tables = item_rules.parse_slots(switch_slots())
+        rules = item_rules.empty()
+        for table in range(12):
+            weights = [200] + [0] * 18
+            if table < 6:
+                weights[0], weights[15] = 100, 100
+            for column in item_rules.editable_columns(table):
+                rules['probabilities'][f'{table}:{column}'] = weights.copy()
+        snapshot = item_rules.validate(rules)
+        with self.assertRaisesRegex(ValueError, 'Balloon Battle.*Bullet Bill cannot be used in Battle'):
+            item_rules.set_item_enabled_all(tables, rules, 0, False)
+        self.assertEqual(rules, snapshot)
+
+    def test_all_mode_switch_fills_special_boxes_from_other_enabled_items(self):
+        original = limited_switch_slots()
+        tables = item_rules.parse_slots(original)
+        initial = item_rules.empty()
+        initial['timers']['mushroom'] = 180
+        off = item_rules.set_item_enabled_all(tables, initial, 10, False)
+        parsed = item_rules.parse_slots(item_rules.patch_slots(original, off))
+        for table in range(12):
+            for column in item_rules.editable_columns(table):
+                weights = item_rules.column_weights(parsed, table, column)
+                self.assertEqual(weights[16], 200)
+                self.assertEqual(sum(weights), 200)
+        for column in range(12, 16):
+            self.assertEqual(item_rules.column_weights(parsed, 5, column), [0] * 19)
+        self.assertEqual(off['timers'], initial['timers'])
+        self.assertEqual(initial['probabilities'], {})
+        self.assertEqual(item_rules.switch_states(tables, off, None)[10], 'OFF')
+        self.assertEqual(item_rules.switch_states(tables, off, None)[16], 'ON')
+        snapshot = item_rules.validate(off)
+        with self.assertRaisesRegex(ValueError, 'Keep at least one supported item'):
+            item_rules.set_item_enabled_all(tables, off, 16, False)
+        self.assertEqual(off, snapshot)
+
+    def test_equal_probability_applies_every_position_keeps_off_items_and_restores_stock(self):
+        original = switch_slots()
+        tables = item_rules.parse_slots(original)
+        initial = item_rules.empty()
+        initial['timers']['star'] = 900
+        equal = item_rules.set_equal_probabilities(tables, initial, 0, True)
+        self.assertEqual(equal['equal_tables'], [0])
+        parsed = item_rules.parse_slots(item_rules.patch_slots(original, equal))
+        for column in range(12):
+            weights = item_rules.column_weights(parsed, 0, column)
+            self.assertEqual([weights[row] for row in (0, 1, 2, 15)], [50] * 4)
+            self.assertEqual(sum(weights), 200)
+        self.assertTrue(all(key.startswith('0:') for key in equal['probabilities']))
+        off = item_rules.set_item_enabled(tables, equal, 0, 1, False)
+        for column in range(12):
+            weights = off['probabilities'][f'0:{column}']
+            self.assertEqual(weights[1], 0)
+            self.assertLessEqual(max(weights[row] for row in (0, 2, 15)) -
+                                 min(weights[row] for row in (0, 2, 15)), 1)
+        restored_selection = item_rules.set_item_enabled(tables, off, 0, 1, True)
+        self.assertEqual(restored_selection, equal)
+        stock = item_rules.set_equal_probabilities(tables, equal, 0, False)
+        self.assertEqual(stock, initial)
+        self.assertEqual(initial['probabilities'], {})
+
+    def test_equal_probability_all_modes_preserves_selections_restrictions_and_settings(self):
+        original = switch_slots()
+        tables = item_rules.parse_slots(original)
+        off = item_rules.set_item_enabled_all(tables, item_rules.empty(), 1, False)
+        equal = item_rules.set_equal_probabilities(tables, off, None, True)
+        self.assertEqual(equal['equal_tables'], list(range(12)))
+        parsed = item_rules.parse_slots(item_rules.patch_slots(original, equal))
+        for table in range(12):
+            for column in item_rules.editable_columns(table):
+                weights = item_rules.column_weights(parsed, table, column)
+                self.assertEqual(weights[1], 0)
+                positives = [w for w in weights if w]
+                self.assertLessEqual(max(positives) - min(positives), 1)
+                self.assertEqual(sum(weights), 200)
+                if table >= 6:
+                    self.assertEqual(weights[15], 0)
+        for column in range(12, 16):
+            self.assertEqual(item_rules.column_weights(parsed, 5, column), [0] * 19)
+        stock = item_rules.set_equal_probabilities(tables, equal, 0, False)
+        self.assertEqual(stock['equal_tables'], list(range(1, 12)))
+        self.assertEqual(item_rules.set_equal_probabilities(tables, equal, None, False), off)
+        with tempfile.TemporaryDirectory() as tmp:
+            garages = Garages(Path(tmp))
+            garages.replace_item_rules('default', item_rules.empty(), equal)
+            self.assertEqual(Garages(Path(tmp)).item_rules(), equal)
+            copied = garages.create('Equal copy', copy_from='default')
+            self.assertEqual(garages.item_rules(copied), equal)
+
+    def test_equal_probability_five_items_twenty_percent_and_special_fallback_stays_equal(self):
+        tables = item_rules.parse_slots(switch_slots())
+        initial = item_rules.empty()
+        for column in range(12):
+            initial['probabilities'][f'0:{column}'] = [10, 20, 30, 60, 80] + [0] * 14
+        equal = item_rules.set_equal_probabilities(tables, initial, 0, True)
+        for column in range(12):
+            self.assertEqual(equal['probabilities'][f'0:{column}'], [40] * 5 + [0] * 14)
+        limited = item_rules.parse_slots(limited_switch_slots())
+        equal = item_rules.set_equal_probabilities(limited, item_rules.empty(), None, True)
+        off = item_rules.set_item_enabled_all(limited, equal, 10, False)
+        for table in range(12):
+            for column in item_rules.editable_columns(table):
+                weights = off['probabilities'].get(f'{table}:{column}',
+                          item_rules.column_weights(limited, table, column))
+                self.assertEqual(weights[16], 200)
+        self.assertEqual(off['equal_tables'], list(range(12)))
+
+    def test_equal_probability_metadata_validation_is_backward_compatible_and_copies(self):
+        self.assertEqual(item_rules.validate(item_rules.empty()), item_rules.empty())
+        rules = item_rules.empty()
+        rules['equal_tables'] = [6, 0]
+        copied = item_rules.validate(rules)
+        self.assertEqual(copied['equal_tables'], [0, 6])
+        copied['equal_tables'].clear()
+        self.assertEqual(rules['equal_tables'], [6, 0])
+        for bad in (True, {}, 'all', [True], [12], [-1], [0, 0], [{}]):
+            rules['equal_tables'] = bad
+            with self.subTest(value=bad), self.assertRaisesRegex(ValueError, 'equal-probability tables'):
+                item_rules.validate(rules)
+        tables = item_rules.parse_slots(switch_slots())
+        for table, enabled in ((12, True), (True, True), (0, 1)):
+            with self.assertRaises(ValueError):
+                item_rules.set_equal_probabilities(tables, item_rules.empty(), table, enabled)
 
     def test_garage_isolation_copy_reset_and_stale_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -337,7 +575,7 @@ class ItemRuleTests(unittest.TestCase):
                 export.build_mod(cache, 'RMCP01', [], out, item_rules=rules)
             self.assertEqual((mod / 'Race/Common.szs').read_bytes(), before)
 
-    def test_icon_switches_persist_and_stock_restore_preserves_per_position_values(self):
+    def test_icon_switches_rebalance_empty_positions_persist_and_restore_stock_profiles(self):
         import tkinter as tk
         from vehiclegarage.item_rules_editor import ItemRulesEditor
         try:
@@ -348,14 +586,14 @@ class ItemRuleTests(unittest.TestCase):
             app.withdraw()
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                app.settings = SimpleNamespace(game_id='RMCP01')
+                app.settings = Settings(game_id='RMCP01', item_editor_tables={'default': 12})
                 app.cache = root / 'cache'
                 app.garages = Garages(root)
                 app.window_positions = Mock()
                 original = bytearray(slots())
                 for column in range(12):
-                    original[3 + column] = 20 + 5 * column
-                    original[15 + column] = 180 - 5 * column
+                    original[3 + column] = 20 + 5 * column if column < 8 else 0
+                    original[15 + column] = 180 - 5 * column if column < 8 else 200
                 original = bytes(original)
                 source = app.cache / 'RMCP01/Race/Common.szs'
                 source.parent.mkdir(parents=True)
@@ -373,7 +611,7 @@ class ItemRuleTests(unittest.TestCase):
                 editor.save()
                 rules = app.garages.item_rules()
                 for column in range(12):
-                    self.assertEqual(rules['probabilities'][f'0:{column}'][:2], [70, 0])
+                    self.assertEqual(rules['probabilities'][f'0:{column}'][:2], [200, 0])
                 before = item_rules.patch_slots(original, rules)
                 self.assertEqual(before[0xE7:], original[0xE7:])
                 editor = ItemRulesEditor(app, Mock())
@@ -387,7 +625,9 @@ class ItemRuleTests(unittest.TestCase):
                 for column in range(12):
                     actual = rules['probabilities'].get(f'0:{column}',
                              item_rules.column_weights(item_rules.parse_slots(original), 0, column))
-                    self.assertEqual(actual[:2], [70, 180 - 5 * column])
+                    self.assertEqual(actual, item_rules.column_weights(
+                        item_rules.parse_slots(original), 0, column))
+                self.assertEqual(rules, item_rules.empty())
                 editor = ItemRulesEditor(app, Mock())
                 editor.switch_table.current(6)
                 editor._switch_table_from_icons()
@@ -402,6 +642,242 @@ class ItemRuleTests(unittest.TestCase):
         finally:
             app.destroy()
 
+    def test_all_mode_dropdown_mixed_switch_bulk_save_and_individual_scope(self):
+        import tkinter as tk
+        from vehiclegarage.item_rules_editor import ItemRulesEditor
+        try:
+            app = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        try:
+            app.withdraw()
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                app.settings = Settings(game_id='RMCP01', item_editor_tables={'default': 12})
+                app.cache = root / 'cache'
+                app.garages = Garages(root)
+                app.window_positions = Mock()
+                original = switch_slots()
+                source = app.cache / 'RMCP01/Race/Common.szs'
+                source.parent.mkdir(parents=True)
+                source.write_bytes(yaz0.compress(build_u8({'ItemSlot.bin': original})))
+                editor = ItemRulesEditor(app, Mock())
+                self.assertTrue(editor.all_switch_tables)
+                self.assertEqual(editor.switch_table.get(), 'All modes and players')
+                self.assertEqual(editor.rules, item_rules.empty())
+                editor.switch_table.current(0)
+                editor._switch_table_from_icons()
+                editor._toggle_item(0)
+                individual = item_rules.validate(editor.rules)
+                editor.switch_table.current(len(item_rules.TABLE_NAMES))
+                editor._switch_table_from_icons()
+                self.assertEqual(editor.rules, individual)
+                self.assertEqual(editor.current, (0, 0))
+                self.assertEqual(editor.switch_cards[0]['status'].cget('text'), 'MIXED')
+                editor._toggle_item(0)
+                self.assertEqual(editor.rules, item_rules.empty())
+                self.assertEqual(editor.switch_cards[0]['status'].cget('text'), 'ON')
+                editor.column.current(12)
+                editor._switch(False)
+                editor._toggle_item(0)
+                self.assertEqual(editor.current, (0, 0))
+                self.assertEqual(editor.switch_table.current(), len(item_rules.TABLE_NAMES))
+                self.assertEqual(editor.switch_cards[0]['status'].cget('text'), 'OFF')
+                editor.save()
+                rules = app.garages.item_rules()
+                parsed = item_rules.parse_slots(item_rules.patch_slots(original, rules))
+                for table in range(12):
+                    for column in item_rules.editable_columns(table):
+                        self.assertEqual(item_rules.column_weights(parsed, table, column)[0], 0)
+                editor = ItemRulesEditor(app, Mock())
+                editor.switch_table.current(len(item_rules.TABLE_NAMES))
+                editor._switch_table_from_icons()
+                self.assertEqual(editor.switch_cards[0]['status'].cget('text'), 'OFF')
+                editor._toggle_item(0)
+                self.assertEqual(editor.rules, item_rules.empty())
+                editor.switch_table.current(6)
+                editor._switch_table_from_icons()
+                self.assertFalse(editor.all_switch_tables)
+                self.assertEqual(editor.current[0], 6)
+                editor._toggle_item(0)
+                self.assertTrue(all(key.startswith('6:') for key in editor.rules['probabilities']))
+                self.assertEqual(editor.switch_cards[15]['status'].cget('text'), 'UNAVAILABLE')
+                editor.destroy()
+                self.assertEqual(app.garages.item_rules(), rules)
+        finally:
+            app.destroy()
+
+    def test_equal_checkbox_scope_switches_save_reopen_and_manual_override(self):
+        import tkinter as tk
+        from vehiclegarage.item_rules_editor import ItemRulesEditor
+        try:
+            app = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        try:
+            app.withdraw()
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                app.settings = Settings(game_id='RMCP01', item_editor_tables={'default': 12})
+                app.cache = root / 'cache'
+                app.garages = Garages(root)
+                app.window_positions = Mock()
+                source = app.cache / 'RMCP01/Race/Common.szs'
+                source.parent.mkdir(parents=True)
+                source.write_bytes(yaz0.compress(build_u8({'ItemSlot.bin': switch_slots()})))
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                editor.equal_probability_check.invoke()
+                self.assertEqual(editor.rules['equal_tables'], list(range(12)))
+                editor.equal_probability_check.invoke()
+                self.assertEqual(editor.rules, item_rules.empty())
+                editor.switch_table.current(0)
+                editor._switch_table_from_icons()
+                editor.column.current(5)
+                editor._switch(False)
+                editor.column.current(12)
+                editor._switch(False)
+                editor.equal_probability_check.invoke()
+                self.assertEqual(editor.current, (0, 5))
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                self.assertEqual(editor.rules['equal_tables'], [0])
+                self.assertEqual([editor.weights[row].get() for row in (0, 1, 2, 15)], ['50'] * 4)
+                editor.switch_table.current(len(item_rules.TABLE_NAMES))
+                editor._switch_table_from_icons()
+                self.assertEqual(editor.equal_probability.get(), 'mixed')
+                editor.equal_probability_check.invoke()
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                self.assertEqual(editor.rules['equal_tables'], list(range(12)))
+                editor._toggle_item(1)
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                self.assertEqual(editor.weights[1].get(), '0')
+                editor.save()
+                saved = app.garages.item_rules()
+                self.assertEqual(saved['equal_tables'], list(range(12)))
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                editor.switch_table.current(6)
+                editor._switch_table_from_icons()
+                editor.equal_probability_check.invoke()
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                self.assertEqual(editor.rules['equal_tables'], [table for table in range(12) if table != 6])
+                editor.equal_probability_check.invoke()
+                editor.weights[0].set('199')
+                editor._switch(False)
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                editor.equal_probability_check.invoke()
+                editor._reset_column()
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                editor._reset_all()
+                self.assertEqual(editor.rules, item_rules.empty())
+                editor.destroy()
+                self.assertEqual(app.garages.item_rules(), saved)
+        finally:
+            app.destroy()
+
+    def test_item_editor_defaults_and_choices_survive_restart_with_cancel_and_garage_isolation(self):
+        import tkinter as tk
+        from vehiclegarage.item_rules_editor import ItemRulesEditor
+        try:
+            app = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        try:
+            app.withdraw()
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                app.settings = Settings(game_id='RMCP01')
+                app.cache = root / 'cache'
+                app.garages = Garages(root)
+                app.window_positions = Mock()
+                source = app.cache / 'RMCP01/Race/Common.szs'
+                source.parent.mkdir(parents=True)
+                source.write_bytes(yaz0.compress(build_u8({'ItemSlot.bin': switch_slots()})))
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.switch_table.get(), 'All modes and players')
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                self.assertEqual(editor.rules['equal_tables'], list(range(12)))
+                self.assertEqual(app.garages.item_rules(), item_rules.empty())
+                editor.destroy()
+                self.assertEqual(app.settings.item_editor_tables, {})
+                self.assertFalse((root / 'settings.json').exists())
+                editor = ItemRulesEditor(app, Mock())
+                editor.switch_table.current(1)
+                editor._switch_table_from_icons()
+                editor.equal_probability_check.invoke()
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                editor.save()
+                app.settings = Settings.load(root)
+                app.garages = Garages(root)
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.current, (1, 0))
+                self.assertEqual(editor.switch_table.current(), 1)
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                editor.switch_table.current(len(item_rules.TABLE_NAMES))
+                editor._switch_table_from_icons()
+                self.assertEqual(editor.equal_probability.get(), 'mixed')
+                editor.equal_probability_check.invoke()
+                editor.save()
+                app.settings = Settings.load(root)
+                app.garages = Garages(root)
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.switch_table.get(), 'All modes and players')
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                editor.switch_table.current(7)
+                editor._switch_table_from_icons()
+                editor.equal_probability_check.invoke()
+                editor.destroy()
+                self.assertEqual(Settings.load(root).item_editor_tables['default'], 12)
+                self.assertEqual(app.garages.item_rules()['equal_tables'], list(range(12)))
+                other = app.garages.create('Other')
+                app.garages.select(other)
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.switch_table.get(), 'All modes and players')
+                self.assertEqual(editor.equal_probability.get(), 'on')
+                editor.equal_probability_check.invoke()
+                editor.save()
+                app.settings = Settings.load(root)
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.equal_probability.get(), 'off')
+                self.assertEqual(app.garages.item_rules('default')['equal_tables'], list(range(12)))
+                editor.destroy()
+        finally:
+            app.destroy()
+
+    def test_item_editor_preference_save_failure_can_be_retried(self):
+        import tkinter as tk
+        from vehiclegarage.item_rules_editor import ItemRulesEditor
+        try:
+            app = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        try:
+            app.withdraw()
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                app.settings = Settings(game_id='RMCP01')
+                app.cache = root / 'cache'
+                app.garages = Garages(root)
+                app.window_positions = Mock()
+                source = app.cache / 'RMCP01/Race/Common.szs'
+                source.parent.mkdir(parents=True)
+                source.write_bytes(yaz0.compress(build_u8({'ItemSlot.bin': switch_slots()})))
+                changed = Mock()
+                editor = ItemRulesEditor(app, changed)
+                editor.switch_table.current(6)
+                editor._switch_table_from_icons()
+                with patch.object(app.settings, 'save', side_effect=OSError('disk full')), \
+                        patch('vehiclegarage.item_rules_editor.messagebox.showerror') as error:
+                    editor.save()
+                    self.assertIn('disk full', error.call_args.args[1])
+                self.assertTrue(editor.winfo_exists())
+                changed.assert_not_called()
+                editor.save()
+                changed.assert_called_once()
+                self.assertEqual(Settings.load(root).item_editor_tables['default'], 6)
+        finally:
+            app.destroy()
+
     def test_all_positions_uses_previous_column_and_preserves_other_tables(self):
         import tkinter as tk
         from vehiclegarage.item_rules_editor import ItemRulesEditor
@@ -413,7 +889,7 @@ class ItemRuleTests(unittest.TestCase):
             app.withdraw()
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                app.settings = SimpleNamespace(game_id='RMCP01')
+                app.settings = Settings(game_id='RMCP01', item_editor_tables={'default': 12})
                 app.cache = root / 'cache'
                 app.garages = Garages(root)
                 app.window_positions = Mock()
@@ -489,7 +965,7 @@ class ItemRuleTests(unittest.TestCase):
             app.withdraw()
             with tempfile.TemporaryDirectory() as tmp, verified_timers() as module:
                 root = Path(tmp)
-                app.settings = SimpleNamespace(game_id='RMCE01')
+                app.settings = Settings(game_id='RMCE01', item_editor_tables={'default': 12})
                 app.cache = root / 'cache'
                 app.garages = Garages(root)
                 app.window_positions = Mock()

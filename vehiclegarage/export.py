@@ -121,6 +121,35 @@ def build_character_name_bmg(base: bytes, names: dict[int, str]) -> bytes:
     return base
 
 
+def fit_track_names(cache_game: Path, archives: list[str], names: dict[int, str],
+                    cancel: BuildCancellation) -> tuple[dict[int, str], list[str]]:
+    """Fit every copy of a track label to the smallest localized menu slot."""
+    ids = {slot: bmg.track_name_message_ids(slot) for slot in names}
+    capacities: dict[int, int] = {}
+    for archive in archives:
+        cancel.check()
+        try:
+            data = yaz0.decompress((cache_game / archive).read_bytes())
+            limits = bmg.message_name_capacities(u8.read_file(data, VEHICLE_NAME_BMG_PATH),
+                                               [message for pair in ids.values() for message in pair], label="track")
+        except ValueError as err:
+            raise ValueError(f"{archive}: {err}") from err
+        for slot, message_ids in ids.items():
+            limit = min(limits[message] for message in message_ids)
+            capacities[slot] = min(capacities.get(slot, limit), limit)
+    fitted = {}
+    shortened = []
+    for slot, name in names.items():
+        cancel.check()
+        result = bmg.fit_name(name, capacities[slot])
+        if not result:
+            raise ValueError(f"No track name space is available for {tracks.COURSES[slot][1]}.")
+        fitted[slot] = result
+        if result != name:
+            shortened.append(f"{name} -> {result}")
+    return fitted, shortened
+
+
 def fit_character_names(cache_game: Path, archives: list[str], names: dict[int, str],
                         cancel: BuildCancellation) -> tuple[dict[int, str], list[str]]:
     ids = {slot: bmg.character_name_message_id(slot) for slot in names}
@@ -259,6 +288,10 @@ def _build_staged(cache_game: Path, game_id: str, creations: list[Creation], out
         )
 
     cancel.check()
+    if track_names:
+        track_names, shortened_tracks = fit_track_names(cache_game, name_archives, track_names, cancel)
+        if shortened_tracks and progress:
+            progress("Shortened track names: " + ", ".join(shortened_tracks), 0.0)
     if character_names:
         character_names, shortened_characters = fit_character_names(cache_game, name_archives, character_names, cancel)
         if shortened_characters and progress:

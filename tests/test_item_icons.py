@@ -3,13 +3,13 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests.test_archives import build_u8
 from tests.test_item_rules import slots
 from vehiclegarage import disc, item_icons, u8, yaz0
 from vehiclegarage.garages import Garages
+from vehiclegarage.settings import Settings
 
 
 def texture(width=8, height=4):
@@ -152,7 +152,7 @@ class ItemIconTests(unittest.TestCase):
             app.withdraw()
             with tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
-                app.settings = SimpleNamespace(game_id='RMCE01')
+                app.settings = Settings(game_id='RMCE01', item_editor_tables={'default': 12})
                 app.cache = base / 'cache'
                 app.garages = Garages(base)
                 app.window_positions = Mock()

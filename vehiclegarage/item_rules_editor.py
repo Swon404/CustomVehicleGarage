@@ -49,6 +49,11 @@ class ItemRulesEditor(tk.Toplevel):
         tables = item_rules.stock_tables((cache / "Race/Common.szs").read_bytes())
         garage_id = app.garages.active_id
         expected = app.garages.item_rules(garage_id)
+        remembered = app.settings.item_editor_tables
+        selection = remembered.get(garage_id) if isinstance(remembered, dict) else None
+        has_selection = type(selection) is int and 0 <= selection <= len(item_rules.TABLE_NAMES)
+        if not has_selection:
+            selection = len(item_rules.TABLE_NAMES)
         icon_data = item_icons.load_icons(cache, game_id)
         try:
             defaults = item_rules.timer_defaults((cache / "rel/StaticR.rel").read_bytes(), game_id)
@@ -63,7 +68,10 @@ class ItemRulesEditor(tk.Toplevel):
         self.app, self.changed, self.garage_id = app, changed, garage_id
         self.expected, self.rules = expected, item_rules.validate(expected)
         self.tables, self.defaults = tables, defaults
-        self.current = (0, 0)
+        self.all_switch_tables = selection == len(item_rules.TABLE_NAMES)
+        self.current = (0 if self.all_switch_tables else selection, 0)
+        if not has_selection and not self.rules.get("equal_tables"):
+            self.rules = item_rules.set_equal_probabilities(tables, self.rules, None, True)
         self.bulk_source = 0
         self.bulk_weights = []
         self.title("Item Properties — " + app.garages.name(garage_id))
@@ -87,13 +95,18 @@ class ItemRulesEditor(tk.Toplevel):
         tabs.add(probabilities, text="Item Probabilities")
         tabs.add(timers, text="Effect Timers")
         ttk.Label(switches, text="Apply to", style="App.TLabel").pack(anchor="w")
-        self.switch_table = ttk.Combobox(switches, state="readonly", width=35, values=item_rules.TABLE_NAMES)
-        self.switch_table.current(0)
+        self.switch_table = ttk.Combobox(switches, state="readonly", width=35,
+                                         values=(*item_rules.TABLE_NAMES, "All modes and players"))
+        self.switch_table.current(selection)
         self.switch_table.pack(anchor="w", pady=(4, 8))
         self.switch_table.bind("<<ComboboxSelected>>", lambda _: self._switch_table_from_icons())
-        ttk.Label(switches, text="Click an icon to turn an item off for every position in this table. "
-                  "Turning it on restores that item's stock weights for each position.",
-                  style="Muted.TLabel", wraplength=740).pack(anchor="w", pady=(0, 10))
+        self.equal_probability = tk.StringVar(self, value="off")
+        self.equal_probability_check = ttk.Checkbutton(
+            switches, text="Equal probability for enabled items", variable=self.equal_probability,
+            onvalue="on", offvalue="off", command=self._change_equal_probabilities)
+        self.equal_probability_check.pack(anchor="w", pady=(0, 6))
+        self.switch_note = ttk.Label(switches, style="Muted.TLabel", wraplength=740)
+        self.switch_note.pack(anchor="w", pady=(0, 10))
         card_body = ttk.Frame(switches, style="App.TFrame")
         card_body.pack(fill="both", expand=True)
         card_canvas = tk.Canvas(card_body, background="#07152d", highlightthickness=0)
@@ -135,7 +148,7 @@ class ItemRulesEditor(tk.Toplevel):
         pickers = ttk.Frame(probabilities, style="App.TFrame")
         pickers.pack(fill="x")
         self.table = ttk.Combobox(pickers, state="readonly", width=31, values=item_rules.TABLE_NAMES)
-        self.table.current(0)
+        self.table.current(self.current[0])
         self.table.pack(side="left", padx=(0, 10))
         self.column = ttk.Combobox(pickers, state="readonly", width=26)
         self.column.pack(side="left")
@@ -215,6 +228,18 @@ class ItemRulesEditor(tk.Toplevel):
         app.window_positions.remember(self, "item_properties")
 
     def _switch_table_from_icons(self):
+        if self.switch_table.current() == len(item_rules.TABLE_NAMES):
+            try:
+                self._capture_column()
+            except ValueError as err:
+                self._columns()
+                messagebox.showerror("Item probabilities", str(err), parent=self)
+                return
+            self.all_switch_tables = True
+            self.switch_status.configure(text="")
+            self._render_switches()
+            return
+        self.all_switch_tables = False
         self.table.current(self.switch_table.current())
         self._switch(True)
 
@@ -230,19 +255,27 @@ class ItemRulesEditor(tk.Toplevel):
         self._render_switches()
 
     def _render_switches(self):
-        table = self.current[0]
-        columns = item_rules.editable_columns(table)
-        stock = [item_rules.column_weights(self.tables, table, column) for column in columns]
-        weights = [self.rules["probabilities"].get(f"{table}:{column}", original)
-                   for column, original in zip(columns, stock)]
+        states = item_rules.switch_states(self.tables, self.rules,
+                                         None if self.all_switch_tables else self.current[0])
+        targets = range(len(item_rules.TABLE_NAMES)) if self.all_switch_tables else (self.current[0],)
+        equal = [table in self.rules.get("equal_tables", []) for table in targets]
+        self.equal_probability.set("on" if all(equal) else "mixed" if any(equal) else "off")
+        note = ("Enabled items share the chance equally at every position (rounded to 0.5%). "
+                if all(equal) else "Click icons to choose items. Chances rebalance using stock weights; "
+                "empty positions use the selected items' overall stock balance. ")
+        note += ("Empty tables use other enabled items across modes. Bullet Bill stays unavailable in Battle. "
+                 "MIXED means modes differ; click to turn on wherever supported."
+                 if self.all_switch_tables else "Keep at least one item on.")
+        self.switch_note.configure(text=note)
         for row, widgets in enumerate(self.switch_cards):
-            enabled = any(column[row] for column in weights)
-            available = any(column[row] for column in stock) and not (table >= 6 and row == 15)
+            state = states[row]
+            enabled = state in ("ON", "MIXED")
+            available = state != "UNAVAILABLE"
             widgets["frame"].configure(highlightbackground="#ffda45" if enabled else "#34506f",
                                        takefocus=bool(enabled or available))
             widgets["name"].configure(foreground="#f7f6f8" if enabled else "#849bb8")
-            widgets["status"].configure(text="ON" if enabled else "OFF" if available else "UNAVAILABLE",
-                                        foreground="#92e4a3" if enabled else "#849bb8")
+            widgets["status"].configure(text=state, foreground="#ffda45" if state == "MIXED" else
+                                        "#92e4a3" if enabled else "#849bb8")
             for widget in widgets.values():
                 widget.configure(cursor="hand2" if enabled or available else "arrow")
             icon = widgets["icon"]
@@ -253,27 +286,45 @@ class ItemRulesEditor(tk.Toplevel):
             else:
                 icon.create_text(32, 32, text="?", fill="#849bb8", font=("Segoe UI", 24, "bold"))
 
+    def _change_equal_probabilities(self):
+        enabled = self.equal_probability.get() == "on"
+        try:
+            self._capture_column()
+            self.rules = item_rules.set_equal_probabilities(
+                self.tables, self.rules, None if self.all_switch_tables else self.current[0], enabled)
+            if self.current[1] == -1:
+                self.current = (self.current[0], self.bulk_source)
+                self._columns()
+            self._render_column()
+            self.switch_status.configure(text=("Equal probabilities applied." if enabled else
+                                               "Stock balance restored for the enabled items.") +
+                                         " Save and rebuild to apply.")
+        except ValueError as err:
+            self._render_switches()
+            messagebox.showerror("Item probabilities", str(err), parent=self)
+
     def _toggle_item(self, row):
         try:
             self._capture_column()
             table, column = self.current
-            columns = [self.rules["probabilities"].get(f"{table}:{c}",
-                       item_rules.column_weights(self.tables, table, c))
-                       for c in item_rules.editable_columns(table)]
-            enabled = any(weights[row] for weights in columns)
-            if not enabled and (not any(item_rules.column_weights(self.tables, table, c)[row]
-                                       for c in item_rules.editable_columns(table))
-                                or (table >= 6 and row == 15)):
+            state = item_rules.switch_states(self.tables, self.rules,
+                                            None if self.all_switch_tables else table)[row]
+            if state == "UNAVAILABLE":
                 return
-            self.rules = item_rules.set_item_enabled(self.tables, self.rules, table, row, not enabled)
-            # Stock restoration can differ by position. Return bulk sliders to
+            enabled = state == "ON"
+            self.rules = (item_rules.set_item_enabled_all(self.tables, self.rules, row, not enabled)
+                          if self.all_switch_tables else
+                          item_rules.set_item_enabled(self.tables, self.rules, table, row, not enabled))
+            # Automatic balancing can differ by position. Return bulk sliders to
             # their source position so a later Save preserves those differences.
             if column == -1:
                 self.current = (table, self.bulk_source)
                 self._columns()
             self._render_column()
-            action = "off for every position" if enabled else "restored to its stock weights for each position"
-            self.switch_status.configure(text=f"{item_rules.ITEM_NAMES[row]}: {action}. Save and rebuild to apply.")
+            action = "OFF" if enabled else "ON"
+            scope = "all modes and players where supported" if self.all_switch_tables else "this table"
+            self.switch_status.configure(text=f"{item_rules.ITEM_NAMES[row]}: {action}. "
+                                         f"Chances rebalanced for {scope}. Save and rebuild to apply.")
         except ValueError as err:
             messagebox.showerror("Item switch", str(err), parent=self)
 
@@ -323,7 +374,7 @@ class ItemRulesEditor(tk.Toplevel):
 
     def _columns(self):
         table, _ = self.current
-        self.switch_table.current(table)
+        self.switch_table.current(len(item_rules.TABLE_NAMES) if self.all_switch_tables else table)
         self.switch_status.configure(text="")
         if table == 5:
             labels = [f"Special box ID {i}" + (" (unused)" if i >= 12 else "") for i in range(16)]
@@ -390,6 +441,11 @@ class ItemRulesEditor(tk.Toplevel):
         columns = range(12) if column == -1 else (column,)
         for target in columns:
             key = f"{table}:{target}"
+            existing = candidate["probabilities"].get(key, item_rules.column_weights(self.tables, table, target))
+            if weights != existing and table in candidate.get("equal_tables", []):
+                candidate["equal_tables"].remove(table)
+                if not candidate["equal_tables"]:
+                    candidate.pop("equal_tables")
             if weights == item_rules.column_weights(self.tables, table, target):
                 candidate["probabilities"].pop(key, None)
             else:
@@ -419,6 +475,10 @@ class ItemRulesEditor(tk.Toplevel):
 
     def _reset_column(self):
         table, column = self.current
+        if table in self.rules.get("equal_tables", []):
+            self.rules["equal_tables"].remove(table)
+            if not self.rules["equal_tables"]:
+                self.rules.pop("equal_tables")
         if column == -1:
             for target in range(12):
                 self.rules["probabilities"].pop(f"{table}:{target}", None)
@@ -452,6 +512,12 @@ class ItemRulesEditor(tk.Toplevel):
                     raise ValueError("Enter whole-number timer frames from 1 to 3600") from None
                 candidate["timers"] = {key: value for key, value in frames.items() if value != self.defaults[key]}
             self.app.garages.replace_item_rules(self.garage_id, self.expected, candidate)
+            self.expected = candidate
+            remembered = self.app.settings.item_editor_tables
+            remembered = remembered.copy() if isinstance(remembered, dict) else {}
+            remembered[self.garage_id] = len(item_rules.TABLE_NAMES) if self.all_switch_tables else self.current[0]
+            self.app.settings.item_editor_tables = remembered
+            self.app.settings.save(self.app.garages.root)
         except (ValueError, OSError) as err:
             messagebox.showerror("Save item properties", str(err), parent=self)
             return

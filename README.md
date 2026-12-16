@@ -93,10 +93,37 @@ total. Unused special-box columns remain unchanged; Bullet Bill cannot be enable
 in Battle because arenas can lack item routes.
 
 The **Items On/Off** tab provides clickable item icons. Turning an item off sets
-its weight to zero across every position in the selected table. Turning it on
-restores that item's stock weight separately for each position. Other items and
-tables keep their weights. Every active position must retain an available item.
-Save, then rebuild to apply the switches. Unused special-box columns are preserved.
+its weight to zero across every position in the selected table. Each switch
+recalculates that table's probabilities using the stock balance between the items
+left on at each position. If none normally appear at a position, it uses their
+pooled stock weights across the table instead. Turning an item back on uses its
+stock profile, rather than its previous custom weights. Only the last item in the
+whole table is protected from being turned off. Other tables and timers keep
+their settings. You can fine-tune the probabilities with the sliders afterward.
+Save, then rebuild to apply the switches. Unused special-box columns are preserved;
+these shares remain subject to the game's eligibility, cooldown and capacity checks.
+
+The **Apply to** dropdown initially defaults to **All modes and players**, switching items
+across human, CPU, online, special-box and battle tables at once. Each table uses
+its own stock balance. If switching an item off empties a table, that table uses
+the other enabled items' pooled stock balance across all modes, even when they
+have no stock chance in that table. Bullet Bill remains excluded from Battle.
+**MIXED** means an item is on in some supported tables and off in others; clicking
+it turns it on wherever supported. A switch is rejected for every table only
+when a table would have no supported item left, with the affected mode named.
+Selecting this option alone does not change probabilities.
+
+**Equal probability for enabled items** is initially checked on the selection screen to share
+the chance equally between the items switched on in each selected table, at
+every position. Five items get 20% each; other counts may differ by 0.5% due to
+integer rounding. Off items stay at zero and Bullet Bill stays excluded from
+Battle. The checkbox follows **Apply to** and is remembered per table in the
+garage, including when you change the item selection later. **Save** remembers
+both the dropdown and the equal-probability choice for that garage, including
+turning it off; reopening the app restores those choices. **Cancel** discards
+unsaved changes. Untick it to restore
+stock balancing for the enabled items. Editing a probability slider manually
+turns equal balancing off for that table. Game eligibility checks still apply.
 
 The icons are the original Mario Kart Wii artwork loaded from your imported
 game. Existing setups load the race UI archive automatically when you open Item
@@ -139,7 +166,7 @@ Active character and item appearances and, when enabled, active tracks are inclu
 - Character imports replace race appearances, not menu portraits or sounds. A character pack may also change a vehicle model. If a character and vehicle texture replace the same file, the build stops and asks you to deactivate one.
 - Track images and music remain unchanged. If a track has no `_d` file, the main track is used for split-screen after confirmation, but may not work correctly.
 - Custom lap counts are experimental. One and four laps were tested in Dolphin VS mode on the US game; other counts, regions, modes and Wii consoles need testing. Nine laps may display as eight on the in-game counter. Tracks without a lap override use three laps.
-- Character names are shortened automatically to fit the game's text space; saved names remain unchanged. Long vehicle or track names may stop the build; vehicle names can optionally be shortened.
+- Character and track names are shortened automatically to fit the smallest menu slot across all imported language files; saved names remain unchanged. The build reports shortened names. Vehicle names can optionally be shortened.
 - Updated stat bars, community character and texture replacements, track names and some region-specific behaviour still need more in-game testing. There is no live 3D preview or texture menu-icon replacement.
 
 ## Saving, sharing and updating

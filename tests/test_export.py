@@ -161,11 +161,72 @@ class ExportTests(unittest.TestCase):
                         self.assertEqual(bmg.read_message(common, message_id), "Second")
                     for message_id in bmg.track_name_message_ids(4):
                         self.assertEqual(bmg.read_message(common, message_id), "Mario Circuit")
-                with self.assertRaisesRegex(ValueError, "Luigi Circuit.*track name is too long"):
-                    export.build_mod(game, game_id, [creation], out, track_names={0: "X" * 100})
+                reports = []
+                requested = {0: "X" * 100}
+                export.build_mod(game, game_id, [creation], out, track_names=requested,
+                                 progress=lambda message, _: reports.append(message))
+                self.assertEqual(requested, {0: "X" * 100})
+                self.assertIn("Shortened track names: " + "X" * 100 + " -> " + "X" * 13, reports)
                 raw = yaz0.decompress((out / export.MOD_FOLDER / disc.localized_message_archives(game_id)[0]).read_bytes())
                 common = u8.read_file(raw, "message/Common.bmg")
-                self.assertEqual(bmg.read_message(common, 0x245C), "Second")
+                self.assertEqual(bmg.read_message(common, 0x245C), "X" * 13)
+                self.assertEqual(bmg.read_message(common, 0x2498), "X" * 13)
+
+    def test_track_names_fit_smallest_archive_and_copy_without_splitting_unicode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, out = root / 'game', root / 'out'
+            archives = disc.localized_message_archives('RMCE01')
+            originals = {}
+            for index, archive in enumerate(archives):
+                # The second copy in one archive limits all copies to four units.
+                messages = [(0x245C, 'Longer space'),
+                            (0x2498, 'Four' if index == 0 else 'Longer space'),
+                            (0x2454, 'Mario Circuit'), (0x2490, 'Mario Circuit')]
+                original = build_bmg(messages)
+                original = bmg.replace_messages(original, {0x245C: 'Four', 0x2498: 'Four'}, label='track')
+                source = yaz0.compress(build_u8({'message': {'Common.bmg': original}, 'keep.bin': b'keep'}))
+                path = game / archive
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(source)
+                originals[archive] = original
+            requested = {0: 'A\U0001f600\U0001f697'}
+            export.build_mod(game, 'RMCE01', [], out, track_names=requested)
+            for archive in archives:
+                raw = yaz0.decompress((out / export.MOD_FOLDER / archive).read_bytes())
+                common = u8.read_file(raw, 'message/Common.bmg')
+                self.assertEqual(len(common), len(originals[archive]))
+                for message_id in bmg.track_name_message_ids(0):
+                    self.assertEqual(bmg.read_message(common, message_id), 'A\U0001f600')
+                for message_id in bmg.track_name_message_ids(4):
+                    self.assertEqual(bmg.read_message(common, message_id), 'Mario Circuit')
+                self.assertEqual(u8.read_file(raw, 'keep.bin'), b'keep')
+            self.assertEqual(requested, {0: 'A\U0001f600\U0001f697'})
+
+    def test_track_name_fitting_cancel_missing_and_empty_space_keep_previous_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, out = root / 'game', root / 'out'
+            archives = disc.localized_message_archives('RMCJ01')
+            for archive in archives:
+                path = game / archive
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(yaz0.compress(build_u8({'message': {'Common.bmg': build_bmg([
+                    (0x245C, 'Luigi Circuit'), (0x2498, 'Luigi Circuit'), (99, 'Unrelated'),
+                ])}})))
+            export.build_mod(game, 'RMCJ01', [], out, track_names={0: 'Track'})
+            before = {path.relative_to(out): path.read_bytes() for path in out.rglob('*') if path.is_file()}
+            cancelled = export.BuildCancellation()
+            cancelled.cancel()
+            with self.assertRaises(export.BuildCancelled):
+                export.fit_track_names(game, archives, {0: 'New name'}, cancelled)
+            bad = game / archives[0]
+            for messages, error in (([(0x245C, 'Luigi Circuit'), (99, 'Other')], 'track-name message'),
+                                    ([(0x245C, ''), (0x2498, ''), (99, 'Other')], 'No track name space')):
+                bad.write_bytes(yaz0.compress(build_u8({'message': {'Common.bmg': build_bmg(messages)}})))
+                with self.assertRaisesRegex(ValueError, error):
+                    export.build_mod(game, 'RMCJ01', [], out, track_names={0: 'New name'})
+                self.assertEqual({path.relative_to(out): path.read_bytes() for path in out.rglob('*') if path.is_file()}, before)
 
     def test_track_name_rejects_missing_or_inconsistent_messages(self):
         source = build_bmg([(0x245C, "Luigi Circuit")])
