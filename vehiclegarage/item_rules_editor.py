@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from vehiclegarage import item_rules
+from vehiclegarage import item_icons, item_rules
 
 
 class IntegerScale(ttk.Scale):
@@ -49,6 +49,7 @@ class ItemRulesEditor(tk.Toplevel):
         tables = item_rules.stock_tables((cache / "Race/Common.szs").read_bytes())
         garage_id = app.garages.active_id
         expected = app.garages.item_rules(garage_id)
+        icon_data = item_icons.load_icons(cache, game_id)
         try:
             defaults = item_rules.timer_defaults((cache / "rel/StaticR.rel").read_bytes(), game_id)
             timer_note = "Whole frames, 1–3600. 60 frames = 1 second. Golden's window is separate from each boost."
@@ -57,6 +58,8 @@ class ItemRulesEditor(tk.Toplevel):
             timer_note = str(err) if isinstance(err, ValueError) else "Re-import original US game data to edit timers."
         super().__init__(app)
         self._configure_styles()
+        self.icon_images = {row: tuple(tk.PhotoImage(master=self, data=data, format="png") for data in pair)
+                            for row, pair in icon_data.items()}
         self.app, self.changed, self.garage_id = app, changed, garage_id
         self.expected, self.rules = expected, item_rules.validate(expected)
         self.tables, self.defaults = tables, defaults
@@ -74,11 +77,61 @@ class ItemRulesEditor(tk.Toplevel):
         ttk.Label(outer, text=f"Garage: {app.garages.name(garage_id)}. Save, then build again to apply.",
                   style="Muted.TLabel").pack(anchor="w", pady=(4, 10))
         tabs = ttk.Notebook(outer, style="ItemRules.TNotebook")
+        self.tabs = tabs
         tabs.pack(fill="both", expand=True)
+        switches = ttk.Frame(tabs, style="App.TFrame", padding=10)
         probabilities = ttk.Frame(tabs, style="App.TFrame", padding=8)
         timers = ttk.Frame(tabs, style="App.TFrame", padding=12)
+        self.switches_tab, self.probabilities_tab = switches, probabilities
+        tabs.add(switches, text="Items On/Off")
         tabs.add(probabilities, text="Item Probabilities")
         tabs.add(timers, text="Effect Timers")
+        ttk.Label(switches, text="Apply to", style="App.TLabel").pack(anchor="w")
+        self.switch_table = ttk.Combobox(switches, state="readonly", width=35, values=item_rules.TABLE_NAMES)
+        self.switch_table.current(0)
+        self.switch_table.pack(anchor="w", pady=(4, 8))
+        self.switch_table.bind("<<ComboboxSelected>>", lambda _: self._switch_table_from_icons())
+        ttk.Label(switches, text="Click an icon to turn an item off for every position in this table. "
+                  "Turning it on restores that item's stock weights for each position.",
+                  style="Muted.TLabel", wraplength=740).pack(anchor="w", pady=(0, 10))
+        card_body = ttk.Frame(switches, style="App.TFrame")
+        card_body.pack(fill="both", expand=True)
+        card_canvas = tk.Canvas(card_body, background="#07152d", highlightthickness=0)
+        card_scroll = ttk.Scrollbar(card_body, orient="vertical", command=card_canvas.yview)
+        card_canvas.configure(yscrollcommand=card_scroll.set)
+        card_scroll.pack(side="right", fill="y")
+        card_canvas.pack(side="left", fill="both", expand=True)
+        grid = ttk.Frame(card_canvas, style="App.TFrame")
+        card_window = card_canvas.create_window((0, 0), window=grid, anchor="nw")
+        grid.bind("<Configure>", lambda _: card_canvas.configure(scrollregion=card_canvas.bbox("all")))
+        card_canvas.bind("<Configure>", lambda event: card_canvas.itemconfigure(card_window, width=event.width))
+        for widget in (card_canvas, grid):
+            widget.bind("<MouseWheel>", lambda event: self._scroll_weights(card_canvas, event))
+        self.switch_cards = []
+        for column in range(5):
+            grid.columnconfigure(column, weight=1, uniform="item-card")
+        for row, name in enumerate(item_rules.ITEM_NAMES):
+            card = tk.Frame(grid, background="#102444", highlightthickness=2,
+                            highlightbackground="#34506f", highlightcolor="#ffda45", takefocus=True)
+            card.grid(row=row // 5, column=row % 5, sticky="nsew", padx=4, pady=4)
+            icon = tk.Canvas(card, width=64, height=58, background="#102444", highlightthickness=0)
+            icon.pack(pady=(3, 0))
+            label = tk.Label(card, text=name, background="#102444", foreground="#f7f6f8",
+                             font=("Segoe UI", 9, "bold"), wraplength=130)
+            label.pack(fill="x")
+            status = tk.Label(card, background="#102444", font=("Segoe UI", 8, "bold"))
+            status.pack(pady=(0, 4))
+            self.switch_cards.append({"frame": card, "icon": icon, "name": label, "status": status})
+            for widget in (card, icon, label, status):
+                widget.bind("<Button-1>", lambda _, row=row: self._toggle_item(row))
+                widget.bind("<MouseWheel>", lambda event: self._scroll_weights(card_canvas, event))
+            card.bind("<space>", lambda _, row=row: self._toggle_item(row))
+            card.bind("<Return>", lambda _, row=row: self._toggle_item(row))
+        self.switch_status = ttk.Label(switches, style="Muted.TLabel", wraplength=740)
+        self.switch_status.pack(anchor="w", pady=(8, 0))
+        if not self.icon_images:
+            ttk.Label(switches, text="Re-import game data on Setup to load the original item icons.",
+                      style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
         pickers = ttk.Frame(probabilities, style="App.TFrame")
         pickers.pack(fill="x")
         self.table = ttk.Combobox(pickers, state="readonly", width=31, values=item_rules.TABLE_NAMES)
@@ -158,7 +211,71 @@ class ItemRulesEditor(tk.Toplevel):
         ttk.Button(actions, text="CANCEL", style="Secondary.TButton", command=self.destroy).pack(side="right", padx=8)
         self._columns()
         self._render_column()
+        tabs.bind("<<NotebookTabChanged>>", self._tab_changed)
         app.window_positions.remember(self, "item_properties")
+
+    def _switch_table_from_icons(self):
+        self.table.current(self.switch_table.current())
+        self._switch(True)
+
+    def _tab_changed(self, _event):
+        if self.tabs.select() != str(self.switches_tab):
+            return
+        try:
+            self._capture_column()
+        except ValueError as err:
+            self.tabs.select(self.probabilities_tab)
+            messagebox.showerror("Item probabilities", str(err), parent=self)
+            return
+        self._render_switches()
+
+    def _render_switches(self):
+        table = self.current[0]
+        columns = item_rules.editable_columns(table)
+        stock = [item_rules.column_weights(self.tables, table, column) for column in columns]
+        weights = [self.rules["probabilities"].get(f"{table}:{column}", original)
+                   for column, original in zip(columns, stock)]
+        for row, widgets in enumerate(self.switch_cards):
+            enabled = any(column[row] for column in weights)
+            available = any(column[row] for column in stock) and not (table >= 6 and row == 15)
+            widgets["frame"].configure(highlightbackground="#ffda45" if enabled else "#34506f",
+                                       takefocus=bool(enabled or available))
+            widgets["name"].configure(foreground="#f7f6f8" if enabled else "#849bb8")
+            widgets["status"].configure(text="ON" if enabled else "OFF" if available else "UNAVAILABLE",
+                                        foreground="#92e4a3" if enabled else "#849bb8")
+            for widget in widgets.values():
+                widget.configure(cursor="hand2" if enabled or available else "arrow")
+            icon = widgets["icon"]
+            icon.configure(height=64)
+            icon.delete("all")
+            if row in self.icon_images:
+                icon.create_image(32, 32, image=self.icon_images[row][0 if enabled else 1])
+            else:
+                icon.create_text(32, 32, text="?", fill="#849bb8", font=("Segoe UI", 24, "bold"))
+
+    def _toggle_item(self, row):
+        try:
+            self._capture_column()
+            table, column = self.current
+            columns = [self.rules["probabilities"].get(f"{table}:{c}",
+                       item_rules.column_weights(self.tables, table, c))
+                       for c in item_rules.editable_columns(table)]
+            enabled = any(weights[row] for weights in columns)
+            if not enabled and (not any(item_rules.column_weights(self.tables, table, c)[row]
+                                       for c in item_rules.editable_columns(table))
+                                or (table >= 6 and row == 15)):
+                return
+            self.rules = item_rules.set_item_enabled(self.tables, self.rules, table, row, not enabled)
+            # Stock restoration can differ by position. Return bulk sliders to
+            # their source position so a later Save preserves those differences.
+            if column == -1:
+                self.current = (table, self.bulk_source)
+                self._columns()
+            self._render_column()
+            action = "off for every position" if enabled else "restored to its stock weights for each position"
+            self.switch_status.configure(text=f"{item_rules.ITEM_NAMES[row]}: {action}. Save and rebuild to apply.")
+        except ValueError as err:
+            messagebox.showerror("Item switch", str(err), parent=self)
 
     def _configure_styles(self):
         style = ttk.Style(self)
@@ -206,6 +323,8 @@ class ItemRulesEditor(tk.Toplevel):
 
     def _columns(self):
         table, _ = self.current
+        self.switch_table.current(table)
+        self.switch_status.configure(text="")
         if table == 5:
             labels = [f"Special box ID {i}" + (" (unused)" if i >= 12 else "") for i in range(16)]
         elif table >= 6:
@@ -240,6 +359,7 @@ class ItemRulesEditor(tk.Toplevel):
         self.reset_column_button.configure(text="RESTORE ALL POSITIONS" if column == -1 else "RESTORE THIS COLUMN")
         self.probability_note.configure(text=note)
         self._preview()
+        self._render_switches()
 
     def _preview(self):
         if len(self.weights) != 19:

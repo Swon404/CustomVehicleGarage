@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 # Disc path of each archive -> path of its kartParam.bin inside the archive.
@@ -82,6 +83,47 @@ def localized_message_archives(game_id: str) -> list[str]:
 def localized_common_archives(game_id: str) -> list[str]:
     validate_game_id(game_id)
     return [f"Race/Common_{suffix}.szs" for suffix in LANGUAGE_SUFFIXES_BY_REGION[game_id[3]]]
+
+
+def item_icon_archive(game_id: str) -> str:
+    validate_game_id(game_id)
+    return "Scene/UI/Race_R.szs" if game_id[3] == "K" else "Scene/UI/Race.szs"
+
+
+def required_archives(game_id: str) -> list[str]:
+    """Single list shared by imports and launch-time upgrade checks."""
+    return [*kartparam_archives(game_id), *localized_message_archives(game_id),
+            *localized_common_archives(game_id), LAP_MODULE, item_icon_archive(game_id)]
+
+
+def missing_game_data(cache_game: Path, game_id: str) -> list[str]:
+    missing = []
+    for archive in required_archives(game_id):
+        path = cache_game / archive
+        if not path.is_file() or path.stat().st_size == 0:
+            missing.append(archive)
+    return missing
+
+
+def cache_item_icon_archive(dolphintool: Path, disc: Path, cache_game: Path, game_id: str) -> Path:
+    """Add original race UI artwork to an existing import without reimporting it."""
+    archive = item_icon_archive(game_id)
+    destination = cache_game / archive
+    if destination.is_file():
+        return destination
+    if read_game_id(dolphintool, disc) != game_id:
+        raise DiscError("The selected game image does not match the imported game region")
+    cache_game.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".item-icons-", dir=cache_game) as tmp:
+        stage = Path(tmp)
+        result = _run([str(dolphintool), "extract", "-i", str(disc), "-o", str(stage),
+                       "-p", "DATA", "-s", archive])
+        extracted = stage / "DATA/files" / archive
+        if result.returncode or not extracted.is_file():
+            raise DiscError(f"Could not load original item icons: {result.stderr.strip() or result.stdout.strip()}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(extracted, destination)
+    return destination
 
 
 def find_dolphintool(extra_dirs: list[Path] | None = None) -> Path | None:
@@ -170,10 +212,7 @@ def import_game(dolphintool: Path, disc: Path, cache: Path) -> str:
     if target.exists():
         shutil.rmtree(target)
     staging = cache / "_staging"
-    localized_archives = localized_message_archives(game_id)
-    required_archives = [*kartparam_archives(game_id), *localized_archives,
-                         *localized_common_archives(game_id), LAP_MODULE]
-    for archive in required_archives:
+    for archive in required_archives(game_id):
         if staging.exists():
             shutil.rmtree(staging)
         result = _run([str(dolphintool), "extract", "-i", str(disc), "-o", str(staging), "-p", "DATA", "-s", archive])

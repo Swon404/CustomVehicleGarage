@@ -22,6 +22,12 @@ To all the software engineers whose work was basically stolen to make today's AI
 
 US, European, Japanese and Korean game regions are supported. Korean users should re-import game data if they used an older version of the app.
 
+On launch, the app checks whether a previous import has the game files required
+by this version. If files are missing, empty, or the vehicle data cannot be read,
+it asks you to import fresh game data. **Import Now** uses your saved game image
+and DolphinTool when they are available; otherwise **Open Setup** lets you select
+them. You can cancel and import later. Saved garages and creations are kept.
+
 ### 2. Make a vehicle
 
 1. In **My Garage**, choose **Create Vehicle**.
@@ -85,6 +91,17 @@ use 0.5% steps, and every enabled item retains at least one unit. The displayed
 shares are before the game's eligibility, cooldown and capacity checks. An active column needs a positive
 total. Unused special-box columns remain unchanged; Bullet Bill cannot be enabled
 in Battle because arenas can lack item routes.
+
+The **Items On/Off** tab provides clickable item icons. Turning an item off sets
+its weight to zero across every position in the selected table. Turning it on
+restores that item's stock weight separately for each position. Other items and
+tables keep their weights. Every active position must retain an available item.
+Save, then rebuild to apply the switches. Unused special-box columns are preserved.
+
+The icons are the original Mario Kart Wii artwork loaded from your imported
+game. Existing setups load the race UI archive automatically when you open Item
+Properties, using the game image and DolphinTool selected on Setup. New imports
+include it. If the original image has moved, update its path on Setup first.
 
 For race tables, choose a position and then **All positions** to use its current
 weights as the starting point. Slider and numeric edits then apply to all 12

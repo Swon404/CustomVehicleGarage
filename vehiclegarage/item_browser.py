@@ -4,7 +4,7 @@ import urllib.parse
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from vehiclegarage import item_rules, items, tracks
+from vehiclegarage import disc, item_rules, items, tracks
 from vehiclegarage.item_rules_editor import ItemRulesEditor
 from vehiclegarage.track_browser import TrackBrowser
 
@@ -70,6 +70,32 @@ class ItemPage(ttk.Frame):
     def properties(self):
         if not self.app._require_stock():
             return
+        if getattr(self, "_loading_icons", False):
+            return
+        settings = self.app.settings
+        game_id = settings.game_id
+        cache = self.app.cache / game_id
+        if (not (cache / disc.item_icon_archive(game_id)).is_file()
+                and settings.disc and settings.dolphintool):
+            self._loading_icons = True
+            self.rules_summary.configure(text="Loading original game item icons…")
+            tool, image = Path(settings.dolphintool), Path(settings.disc)
+
+            def loaded(_result, error):
+                self._loading_icons = False
+                if not self.winfo_exists():
+                    return
+                self.refresh()
+                if error:
+                    messagebox.showerror("Game item icons", str(error), parent=self)
+                elif self.app.settings.game_id == game_id:
+                    self._open_properties()
+
+            self.app._run_in_background(lambda: disc.cache_item_icon_archive(tool, image, cache, game_id), loaded)
+            return
+        self._open_properties()
+
+    def _open_properties(self):
         try:
             ItemRulesEditor(self.app, self._properties_saved)
         except (OSError, ValueError, KeyError) as err:

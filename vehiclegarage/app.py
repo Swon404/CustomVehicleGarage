@@ -92,6 +92,8 @@ class GarageApp(tk.Tk):
         self.header_art = tk.PhotoImage(master=self, file=str(assets / "racing-banner.png"))
         self.root_dir = root_dir or data_dir()
         self.settings = Settings.load(self.root_dir)
+        self._launch_game_id = self.settings.game_id
+        self._startup_import_checked = False
         self.window_positions = WindowGeometry(self.settings, self.root_dir)
         self.garages = garages.Garages(self.root_dir)
         self.library = self.garages.library()
@@ -119,7 +121,7 @@ class GarageApp(tk.Tk):
         self._build_install_page()
         self._build_setup_page()
 
-        self._load_stock()
+        self._load_stock(notify=False)
         self._refresh_garage()
         self._refresh_setup()
         self.window_positions.remember(self, "main")
@@ -128,6 +130,8 @@ class GarageApp(tk.Tk):
         else:
             self.show_page("garage")
         self.after(100, self._poll_events)
+        if self._launch_game_id:
+            self.after(350, self._check_game_data_on_launch)
         self.after(250, self._check_update)
 
     # ---------- shared ----------
@@ -430,14 +434,44 @@ class GarageApp(tk.Tk):
             self._refresh_characters()
         self.show_page(key)
 
-    def _load_stock(self) -> None:
+    def _load_stock(self, *, notify: bool = True) -> None:
         self.stock = None
         game = self.settings.game_id
         if game and (self.cache / game / "Race" / "Common.szs").is_file():
             try:
                 self.stock = export.read_stock_kartparam(self.cache / game)
             except (OSError, ValueError, KeyError) as err:
-                messagebox.showerror("Game data", f"Could not read the imported game data: {err}")
+                if notify:
+                    messagebox.showerror("Game data", f"Could not read the imported game data: {err}")
+
+    def _check_game_data_on_launch(self) -> None:
+        if self._startup_import_checked:
+            return
+        self._startup_import_checked = True
+        game_id = self._launch_game_id
+        if not game_id or game_id != self.settings.game_id or self._importing:
+            return
+        try:
+            missing = disc.missing_game_data(self.cache / game_id, game_id)
+        except (OSError, ValueError):
+            missing = []
+            reason = "The imported game data could not be checked."
+        else:
+            if not missing and self.stock is not None:
+                return
+            reason = (f"This version needs {len(missing)} game file(s) that are missing or empty."
+                      if missing else "The imported game data could not be read.")
+        ready = Path(self.disc_var.get().strip()).is_file() and Path(self.tool_var.get().strip()).is_file()
+        action = ("Import fresh game data now using the saved game image and DolphinTool?" if ready else
+                  "Open Setup to choose your game image and DolphinTool, then import fresh game data?")
+        if not ConfirmDialog(self, "Game data update needed",
+                reason + "\n\nYour saved garages and creations will be kept.\n\n" + action,
+                "IMPORT NOW" if ready else "OPEN SETUP").result:
+            return
+        self.show_page("setup")
+        self.setup_status.config(text="Game data needs updating. Choose your game image and DolphinTool, then import.")
+        if ready:
+            self._import_game()
 
     def _require_stock(self) -> bool:
         if self.stock is None:
@@ -2796,6 +2830,15 @@ class GarageApp(tk.Tk):
 
     def _refresh_setup(self) -> None:
         if self.stock is not None:
+            try:
+                missing = disc.missing_game_data(self.cache / self.settings.game_id, self.settings.game_id)
+            except (OSError, ValueError):
+                missing = ["unreadable game data"]
+            if missing:
+                self.setup_status.config(text=f"Game data needs updating ({self.settings.game_id}). "
+                                         "Re-import on Setup to load files needed by this version.")
+                self.header.itemconfigure(self.game_status, text="GAME DATA UPDATE NEEDED", fill="#ffe08a")
+                return
             self.setup_status.config(text=f"Game data ready ({self.settings.game_id}). You can create vehicles now.")
             self.header.itemconfigure(
                 self.game_status,

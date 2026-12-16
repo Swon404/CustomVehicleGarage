@@ -111,6 +111,36 @@ def game_weights(weights: list[int]) -> list[int]:
     return result
 
 
+def editable_columns(table: int) -> range:
+    if type(table) is not int or not 0 <= table < len(COLUMNS):
+        raise ValueError("Invalid item table")
+    return range(12 if table == 5 else COLUMNS[table])
+
+
+def set_item_enabled(tables: list[tuple[int, bytes]], rules: dict, table: int,
+                     row: int, enabled: bool) -> dict:
+    """Switch one item across a table; enabling restores its original weights."""
+    columns = editable_columns(table)
+    if type(row) is not int or not 0 <= row < len(ITEM_NAMES) or type(enabled) is not bool:
+        raise ValueError("Invalid item switch")
+    candidate = validate(rules)
+    stock = [column_weights(tables, table, column) for column in columns]
+    if enabled and (not any(weights[row] for weights in stock) or (table >= 6 and row == 15)):
+        raise ValueError(f"{ITEM_NAMES[row]} has no stock probability in this table")
+    for column, original in zip(columns, stock):
+        key = f"{table}:{column}"
+        weights = candidate["probabilities"].get(key, original).copy()
+        weights[row] = original[row] if enabled else 0
+        if not any(weights):
+            label = f"position {column + 1}" if table < 5 else f"column {column + 1}"
+            raise ValueError(f"Keep at least one available item in {label}. Enable another item first.")
+        if weights == original:
+            candidate["probabilities"].pop(key, None)
+        else:
+            candidate["probabilities"][key] = weights
+    return validate(candidate)
+
+
 def patch_slots(data: bytes, rules: dict) -> bytes:
     rules = validate(rules)
     tables = parse_slots(data)

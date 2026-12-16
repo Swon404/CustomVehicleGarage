@@ -174,6 +174,56 @@ class ItemRuleTests(unittest.TestCase):
             self.assertEqual(parts, [('item-rules/golden-star.bin', 4, struct.pack('>HH', 900, 1200))])
             item_rules.check_parts(parts)
 
+    def test_item_switches_zero_every_position_and_restore_stock_instead_of_previous_values(self):
+        original = bytearray(slots())
+        for table, columns in enumerate(item_rules.COLUMNS):
+            start = 1 + sum(2 + count * 19 for count in item_rules.COLUMNS[:table]) + 2
+            for column in item_rules.editable_columns(table):
+                original[start + column] = 100
+                original[start + columns + column] = 100
+        original = bytes(original)
+        tables = item_rules.parse_slots(original)
+        initial = custom_rules()
+        initial['probabilities']['0:3'] = [40, 60, 100] + [0] * 16
+        initial['timers']['star'] = 900
+        snapshot = item_rules.validate(initial)
+        for table in range(12):
+            off = item_rules.set_item_enabled(tables, initial, table, 0, False)
+            built = item_rules.patch_slots(original, off)
+            parsed = item_rules.parse_slots(built)
+            for column in item_rules.editable_columns(table):
+                self.assertEqual(item_rules.column_weights(parsed, table, column)[0], 0)
+            self.assertEqual(initial, snapshot)
+            restored = item_rules.set_item_enabled(tables, off, table, 0, True)
+            for column in item_rules.editable_columns(table):
+                expected = initial['probabilities'].get(f'{table}:{column}',
+                           item_rules.column_weights(tables, table, column)).copy()
+                expected[0] = 100
+                actual = restored['probabilities'].get(f'{table}:{column}',
+                         item_rules.column_weights(tables, table, column))
+                self.assertEqual(actual, expected)
+            self.assertEqual(restored['timers'], {'star': 900})
+            if table == 5:
+                for column in range(12, 16):
+                    self.assertNotIn(f'5:{column}', off['probabilities'])
+                    self.assertEqual(item_rules.column_weights(parsed, 5, column), [0] * 19)
+        off = item_rules.set_item_enabled(tables, initial, 0, 0, False)
+        restored = item_rules.set_item_enabled(tables, off, 0, 0, True)
+        self.assertEqual(restored['probabilities']['0:3'][:3], [100, 60, 100])
+        self.assertEqual(set(restored['probabilities']), {'0:3'})
+
+    def test_item_switch_cannot_clear_a_position_or_enable_unavailable_items(self):
+        tables = item_rules.parse_slots(slots())
+        original = item_rules.empty()
+        with self.assertRaisesRegex(ValueError, 'Keep at least one'):
+            item_rules.set_item_enabled(tables, original, 0, 0, False)
+        with self.assertRaisesRegex(ValueError, 'no stock probability'):
+            item_rules.set_item_enabled(tables, original, 6, 15, True)
+        self.assertEqual(original, item_rules.empty())
+        for table, row in ((12, 0), (0, 19), (True, 0), (0, True)):
+            with self.assertRaises(ValueError):
+                item_rules.set_item_enabled(tables, original, table, row, False)
+
     def test_garage_isolation_copy_reset_and_stale_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
             garages = Garages(Path(tmp))
@@ -286,6 +336,71 @@ class ItemRuleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Re-import'):
                 export.build_mod(cache, 'RMCP01', [], out, item_rules=rules)
             self.assertEqual((mod / 'Race/Common.szs').read_bytes(), before)
+
+    def test_icon_switches_persist_and_stock_restore_preserves_per_position_values(self):
+        import tkinter as tk
+        from vehiclegarage.item_rules_editor import ItemRulesEditor
+        try:
+            app = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        try:
+            app.withdraw()
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                app.settings = SimpleNamespace(game_id='RMCP01')
+                app.cache = root / 'cache'
+                app.garages = Garages(root)
+                app.window_positions = Mock()
+                original = bytearray(slots())
+                for column in range(12):
+                    original[3 + column] = 20 + 5 * column
+                    original[15 + column] = 180 - 5 * column
+                original = bytes(original)
+                source = app.cache / 'RMCP01/Race/Common.szs'
+                source.parent.mkdir(parents=True)
+                source.write_bytes(yaz0.compress(build_u8({'ItemSlot.bin': original})))
+                editor = ItemRulesEditor(app, Mock())
+                editor.column.current(5)
+                editor._switch(False)
+                editor.weights[0].set('70')
+                editor.weights[1].set('130')
+                editor.column.current(12)
+                editor._switch(False)
+                editor._toggle_item(1)
+                self.assertEqual(editor.current, (0, 5))
+                self.assertEqual(editor.switch_cards[1]['status'].cget('text'), 'OFF')
+                editor.save()
+                rules = app.garages.item_rules()
+                for column in range(12):
+                    self.assertEqual(rules['probabilities'][f'0:{column}'][:2], [70, 0])
+                before = item_rules.patch_slots(original, rules)
+                self.assertEqual(before[0xE7:], original[0xE7:])
+                editor = ItemRulesEditor(app, Mock())
+                self.assertEqual(editor.switch_cards[1]['status'].cget('text'), 'OFF')
+                editor.column.current(12)
+                editor._switch(False)
+                editor._toggle_item(1)
+                self.assertEqual(editor.switch_cards[1]['status'].cget('text'), 'ON')
+                editor.save()
+                rules = app.garages.item_rules()
+                for column in range(12):
+                    actual = rules['probabilities'].get(f'0:{column}',
+                             item_rules.column_weights(item_rules.parse_slots(original), 0, column))
+                    self.assertEqual(actual[:2], [70, 180 - 5 * column])
+                editor = ItemRulesEditor(app, Mock())
+                editor.switch_table.current(6)
+                editor._switch_table_from_icons()
+                self.assertEqual(editor.current[0], 6)
+                self.assertEqual(editor.switch_cards[15]['status'].cget('text'), 'UNAVAILABLE')
+                editor._toggle_item(15)
+                with patch('vehiclegarage.item_rules_editor.messagebox.showerror') as error:
+                    editor._toggle_item(0)
+                    error.assert_called_once()
+                editor.destroy()
+                self.assertEqual(app.garages.item_rules(), rules)
+        finally:
+            app.destroy()
 
     def test_all_positions_uses_previous_column_and_preserves_other_tables(self):
         import tkinter as tk
